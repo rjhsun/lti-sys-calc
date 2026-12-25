@@ -609,7 +609,8 @@ export function mountSurface(host: HTMLElement, options: SurfaceOptions): { upda
     }
     [drag.x, drag.y] = [event.clientX, event.clientY];
     svg.dataset.cursor = 'drag';
-    turnBy(-x * 0.009, y * 0.009);
+    // The side that faces the reader follows the pointer.
+    turnBy(x * 0.009, y * 0.009);
   });
   svg.addEventListener('pointerup', (event) => {
     if (drag && !drag.mode) pick(event, 24);
@@ -621,7 +622,7 @@ export function mountSurface(host: HTMLElement, options: SurfaceOptions): { upda
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     const step = event.shiftKey ? 0.35 : 0.12;
     const turns: Record<string, readonly [number, number]> = {
-      ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step],
+      ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step],
     };
     if (event.key === 'Home') setView('angle');
     else if (Object.hasOwn(turns, event.key)) turnBy(...turns[event.key]);

@@ -126,14 +126,28 @@
               <button type="button" id="add-zero" aria-pressed="false" title="Click, then place it on the system map">Add zero ○</button>
             </div>
             <label class="check" title="Draw a line from each pole and zero to the marked frequency"><input type="checkbox" id="show-vectors"> Vectors to jω</label>
-            <div class="segments" id="surface-views" role="group" aria-label="Viewing angle" hidden>
-              <button type="button" value="angle" aria-pressed="true">Angled</button>
-              <button type="button" value="along" aria-pressed="false">Side</button>
+            <div class="view-choice"><span aria-hidden="true">Input, output</span>
+              <div class="segments" role="group" aria-label="Input and output view">
+                <button type="button" data-signals="map" aria-pressed="true" title="Poles and zeros in the s‑plane">Map</button>
+                <button type="button" data-signals="spectrum" aria-pressed="false" title="Complex spectrum along jω in 3D">Spectrum</button>
+              </div>
+              <div class="segments" id="spectrum-views" role="group" aria-label="Viewing angle of the spectra" hidden>
+                <button type="button" value="angle" aria-pressed="true">Angled</button>
+                <button type="button" value="real" aria-pressed="false" title="Look along Im">Real</button>
+                <button type="button" value="imaginary" aria-pressed="false" title="Look along Re">Imaginary</button>
+                <button type="button" value="end" aria-pressed="false" title="Look along ω">End</button>
+              </div>
             </div>
-            <label class="check" id="whole-label" hidden><input type="checkbox" id="whole-surface"> Whole surface</label>
-            <div class="segments" role="group" aria-label="System view">
-              <button type="button" data-plane="map" aria-pressed="true">Map</button>
-              <button type="button" data-plane="surface" aria-pressed="false">Surface</button>
+            <div class="view-choice"><span aria-hidden="true">System</span>
+              <div class="segments" role="group" aria-label="System view">
+                <button type="button" data-plane="map" aria-pressed="true">Map</button>
+                <button type="button" data-plane="surface" aria-pressed="false">Surface</button>
+              </div>
+              <div class="segments" id="surface-views" role="group" aria-label="Viewing angle of the surface" hidden>
+                <button type="button" value="angle" aria-pressed="true">Angled</button>
+                <button type="button" value="along" aria-pressed="false">Side</button>
+              </div>
+              <label class="check" id="whole-label" hidden><input type="checkbox" id="whole-surface"> Whole surface</label>
             </div>
             <div class="zoom" role="group" aria-label="s‑plane range">
               <button type="button" data-zoom="out" aria-label="Zoom out in the s‑plane" title="Zoom out">−</button>
@@ -188,7 +202,8 @@
           <li>Drag a pole or zero of the system. The formula follows.</li>
           <li>Press Add pole or Add zero, then click the system map to place it.</li>
           <li>Click a pole or zero, then press Remove or <kbd>Delete</kbd>.</li>
-          <li>Drag a time plot sideways to pan. Drag the surface to turn it.</li>
+          <li>Drag a time plot sideways to pan. Drag the surface or a 3D spectrum to turn it.</li>
+          <li>Press Spectrum to see the input and the output along jω in 3D.</li>
           <li>Press <kbd>Ctrl</kbd> <kbd>Z</kbd> to undo and <kbd>Ctrl</kbd> <kbd>Y</kbd> to redo.</li>
           <li>Point at a time plot to read all three signals at once.</li>
           <li>Click a frequency plot to set the frequency that the s‑plane marks.</li>

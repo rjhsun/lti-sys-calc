@@ -21,7 +21,9 @@ import { examples, fromHash, History, starting, toHash } from './state';
 import type { State } from './state';
 import { mountFrequencyPlot } from './views/frequency';
 import { mountPlane } from './views/plane';
+import { mountSpectra } from './views/spectrum';
 import { mountSurface } from './views/surface';
+import type { SpectrumAngle } from './views/spectrum-trace';
 import { mountTimePlot } from './views/time';
 
 const byId = <T extends HTMLElement>(id: string): T => {
@@ -51,6 +53,7 @@ let probe = 1;
 let quantity: 'magnitude' | 'phase' = 'magnitude';
 let scale: 'log' | 'linear' = 'log';
 let planeMode: 'map' | 'surface' = 'map';
+let signalMode: 'map' | 'spectrum' = 'map';
 let adding: 'pole' | 'zero' | null = null;
 let outputAs: 'time' | 'transform' = 'time';
 
@@ -310,11 +313,16 @@ const frequencyPlots = tones.map((tone) => mountFrequencyPlot(cell('frequency', 
   name: symbols[tone].transform + '(jω)', tone, onCursor: setProbe, onWindow: setOmegaWindow,
 }));
 
-const mapHost = document.createElement('div');
-const surfaceHost = document.createElement('div');
-mapHost.className = surfaceHost.className = 'plane-layer';
-surfaceHost.hidden = true;
-cell('plane', 'system').host.append(mapHost, surfaceHost);
+/** Each s-plane cell holds a map and one other view, and shows one of them. */
+function layers(tone: Tone) {
+  const [map, other] = [document.createElement('div'), document.createElement('div')];
+  map.className = other.className = 'plane-layer';
+  other.hidden = true;
+  cell('plane', tone).host.append(map, other);
+  return { map, other };
+}
+const planeLayers = { input: layers('input'), system: layers('system'), output: layers('output') };
+const { map: mapHost, other: surfaceHost } = planeLayers.system;
 const surfaceViews = byId('surface-views');
 const surface = mountSurface(surfaceHost, {
   onProbe: setProbe,
@@ -327,7 +335,22 @@ surfaceViews.addEventListener('click', (event) => {
   if (button) surface.setView(button.value as 'angle' | 'along');
 });
 
-const planes = tones.map((tone) => mountPlane(tone === 'system' ? mapHost : cell('plane', tone).host, {
+const signals = ['input', 'output'] as const;
+const spectrumViews = byId('spectrum-views');
+const spectra = mountSpectra(signals.map((tone) => ({ host: planeLayers[tone].other, name: symbols[tone].transform + '(jω)', tone })), {
+  onProbe: setProbe,
+  onLimit: setPlaneLimit,
+  onFit() { planeLimit = null; schedule(); },
+  onAngle(angle) {
+    for (const button of spectrumViews.children) button.setAttribute('aria-pressed', String((button as HTMLButtonElement).value === angle));
+  },
+});
+spectrumViews.addEventListener('click', (event) => {
+  const button = (event.target as Element).closest('button');
+  if (button) spectra.setAngle(button.value as SpectrumAngle);
+});
+
+const planes = tones.map((tone) => mountPlane(planeLayers[tone].map, {
   name: symbols[tone].transform + '(s)', tone, onProbe: setProbe, onLimit: setPlaneLimit,
   onFit() { planeLimit = null; schedule(); },
   ...(tone === 'system' ? { onMove: moveTo, onAdd: addAt, onRemove: removeAt } : {}),
@@ -644,6 +667,7 @@ function draw() {
     if (open('frequency') && present('frequency', tone, picture.spectrum, tone !== 'output' || !isMissing(picture.time)) && !isMissing(picture.spectrum)) {
       frequencyPlots[i].update({ view: picture.spectrum, window: omega, scale, quantity, cursor: probe });
     }
+    if (tone !== 'system' && signalMode === 'spectrum') return;
     if (open('plane') && present('plane', tone, picture.plane, tone !== 'output' || !isMissing(picture.time)) && !isMissing(picture.plane)) {
       if (tone === 'system' && planeMode === 'surface') {
         surface.update({ view: picture.plane, limit, probe, vectors, whole: byId<HTMLInputElement>('whole-surface').checked });
@@ -653,6 +677,12 @@ function draw() {
       }
     }
   });
+  if (open('plane') && signalMode === 'spectrum') {
+    spectra.update({ limit, probe, views: signals.map((tone) => {
+      const { spectrum, time: signal } = shown[tone].picture;
+      return present('plane', tone, spectrum, tone !== 'output' || !isMissing(signal)) && !isMissing(spectrum) ? spectrum : null;
+    }) });
+  }
 }
 
 // Controls
@@ -686,6 +716,21 @@ choices('plane', (value) => {
   surfaceHost.hidden = planeMode === 'map';
   byId('whole-label').hidden = surfaceViews.hidden = planeMode === 'map';
   if (planeMode === 'surface') setAdding(null);
+});
+choices('signals', (value) => {
+  signalMode = value as typeof signalMode;
+  const inSpace = signalMode === 'spectrum';
+  spectrumViews.hidden = !inSpace;
+  for (const tone of signals) {
+    planeLayers[tone].map.hidden = inSpace;
+    planeLayers[tone].other.hidden = !inSpace;
+    const { box } = cell('plane', tone);
+    const { transform } = symbols[tone];
+    box.querySelector('.cell-name')!.innerHTML = convertLatexToMarkup(transform + (inSpace ? '(j\\omega)' : '(s)'));
+    const enlarge = box.querySelector('.enlarge')!;
+    const word = box.classList.contains('enlarged') ? 'Shrink ' : 'Enlarge ';
+    enlarge.setAttribute('aria-label', word + transform + (inSpace ? '(jω) in 3D' : '(s)'));
+  }
 });
 for (const id of ['show-parts', 'show-vectors', 'whole-surface']) byId(id).addEventListener('change', () => schedule());
 byId('add-pole').addEventListener('click', (event) => startAdding('pole', event.detail === 0));

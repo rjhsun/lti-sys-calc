@@ -206,7 +206,10 @@ function sketch({ view, window: [lo, hi], scale, quantity }: FrequencyState, { w
   const axis = makeAxis({ window: [lo, hi], scale }, width);
   const from = scale === 'linear' ? -hi : lo;
   const visible = (omega: number) => omega <= hi * (1 + 1e-9) && (omega >= from * (1 - 1e-9) || omega === 0);
-  const lines = view.lines(hi).filter(({ omega }) => visible(omega));
+  const all = view.lines(hi);
+  // A log axis never reaches ω = 0, so DC only shows there when it is all there is.
+  const showsZero = scale === 'linear' || (!view.at && all.every(({ omega }) => omega === 0));
+  const lines = all.filter(({ omega }) => visible(omega) && (omega !== 0 || showsZero));
   const singular = view.singular?.filter((omega) => omega >= from && omega <= hi).map(axis.toU).sort((a, b) => a - b);
   // A pole often sits right under a line.
   const stops = [...view.knots(from, hi).map(axis.toU), ...singular ?? lines.slice(0, 40).map(({ omega }) => axis.toU(omega))];
@@ -505,8 +508,9 @@ export function mountFrequencyPlot(host: HTMLElement, { name, tone, onCursor, on
     if (quantity === 'magnitude' && !linear) notes += buriedNotes(stems, toY, area);
     const nothing = quantity === 'magnitude' && !linear && !need;
     if (nothing) {
-      const mirrored = !view.at && view.lines(latest[1]).length > 0;
-      notes += text(area.width / 2, area.height / 2 + 4, mirrored ? 'Only negative ω. See the linear scale.' : 'Zero at every ω', 'plot-note');
+      const hidden = view.at ? [] : view.lines(latest[1]);
+      const words = !hidden.length ? 'Zero at every ω' : hidden.some(({ omega }) => omega > 0) ? 'No lines in view' : 'Only negative ω. See the linear scale.';
+      notes += text(area.width / 2, area.height / 2 + 4, words, 'plot-note');
     }
 
     const count = clamp(Math.round(area.width / 70), 3, 5);

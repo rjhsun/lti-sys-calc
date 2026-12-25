@@ -30,7 +30,7 @@ pnpm dev
 |---|---|
 | `src/entry` | Equation field, keypad, parser and number format |
 | `src/math` | Exact math for fractions, delays and impulses, and numerical math for the rest |
-| `src/views` | Time plot, frequency plot, s-plane map and magnitude surface |
+| `src/views` | Time plot, frequency plot, s-plane map, magnitude surface and 3D spectra |
 | `src/main.ts` | The page |
 | `PLAN.md` | Decisions and scope |
 

@@ -283,6 +283,7 @@ for (const example of examples) {
     const problems = await open(page, link(example.state));
     await expect(page.locator('.cell-plot:visible').first()).toBeVisible();
     await page.locator('[data-plane="surface"]').click();
+    await page.locator('[data-signals="spectrum"]').click();
     await page.locator('[data-scale="linear"]').click();
     await page.locator('[data-quantity="phase"]').click();
     await page.locator('#show-parts').check();
@@ -309,8 +310,62 @@ test('a row can fold', async ({ page }) => {
   await expect(page.locator('.cell:visible')).toHaveCount(6);
 });
 
+test('the input and the output switch to 3D spectra and back', async ({ page }) => {
+  const problems = await open(page, link({ input: '\\cos\\left(5t\\right)', system: '\\frac{10}{s+10}' }));
+  const cell = (tone: string) => page.locator('[data-row="plane"] .cell[data-tone="' + tone + '"]');
+  await page.locator('[data-signals="spectrum"]').click();
+  for (const tone of ['input', 'output']) await expect(cell(tone).locator('.spectrum-stem')).toHaveCount(2);
+  await expect(cell('system').getByRole('group', { name: /H\(s\)/ })).toBeVisible();
+  await expect(cell('input').getByRole('button', { name: 'Enlarge X(jω) in 3D' })).toBeVisible();
+  // Both turn together.
+  const stem = (tone: string) => cell(tone).locator('.spectrum-stem').first().getAttribute('d');
+  const [input, output] = [await stem('input'), await stem('output')];
+  await cell('input').getByRole('img', { name: /X\(jω\) in 3D/ }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => stem('input')).not.toBe(input);
+  await expect.poll(() => stem('output')).not.toBe(output);
+  await expect(page.locator('#spectrum-views [aria-pressed="true"]')).toHaveCount(0);
+  await page.locator('[data-signals="map"]').click();
+  await expect(cell('input').getByRole('group', { name: /X\(s\)/ })).toBeVisible();
+  await expect(page.locator('#spectrum-views')).toBeHidden();
+  expect(problems).toEqual([]);
+});
+
+test('DC shows on the linear scale, and on the log scale only by itself', async ({ page }) => {
+  await open(page);
+  const input = page.locator('[data-row="frequency"] .cell[data-tone="input"]');
+  await expect(input.locator('.plot-main').first()).toBeVisible();
+  await expect(input.locator('.plot-tip')).toHaveCount(0);
+  await expect(input).not.toContainText('DC');
+  await page.locator('[data-scale="linear"]').click();
+  await expect(input.locator('.plot-tip')).toHaveCount(1);
+  await page.locator('[data-scale="log"]').click();
+  await enter(page, 'input-field', '1');
+  await expect(input.locator('.plot-tip')).toHaveCount(1);
+  await expect(input).toContainText('DC');
+});
+
+test('a drag to the right moves the near side of the surface to the right', async ({ page }) => {
+  await open(page, link({ system: '\\frac{1}{s+1}' }));
+  await page.locator('[data-plane="surface"]').click();
+  const surface = page.locator('.surface-view');
+  await surface.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
+  // The name of σ stands on the near side.
+  const near = async () => Number(await surface.locator('.plane-name', { hasText: 'σ' }).getAttribute('x'));
+  const before = await near();
+  const box = (await surface.boundingBox())!;
+  await page.mouse.move(box.x + 12, box.y + box.height - 12);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 52, box.y + box.height - 12, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(near).toBeGreaterThan(before + 3);
+});
+
 test('nothing sticks out sideways', async ({ page }) => {
   await open(page);
+  await page.locator('[data-signals="spectrum"]').click();
+  await page.locator('[data-plane="surface"]').click();
   for (const width of [320, 375, 430, 540, 640, 700, 768, 1024, 1280, 1920]) {
     await page.setViewportSize({ width, height: 800 });
     expect(await overflow(page), 'at ' + width).toBeLessThanOrEqual(0);

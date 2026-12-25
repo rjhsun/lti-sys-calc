@@ -1,0 +1,857 @@
+import './tokens.css';
+import 'mathlive/static.css';
+import './entry/entry.css';
+import './views/plots.css';
+import './views/plane.css';
+import './style.css';
+import { convertLatexToMarkup } from 'mathlive';
+import { mountField } from './entry/field';
+import type { Field } from './entry/field';
+import { entryLatex, entryNumber, entryRoots, timeFormulaLatex, transformLatex } from './entry/format';
+import { mountKeypad } from './entry/keypad';
+import { EntryError, parse, parseList } from './entry/parse';
+import { magnitude, subtract } from './math/complex';
+import type { Complex } from './math/complex';
+import type { Factored } from './math/rational';
+import { addRoot, moveRoot, removeRoot, sliderNames, solve, systemFactored } from './math/solve';
+import { isMissing } from './model';
+import type { Domain, Entry, Interval, Notice, Side, Solution, Tone } from './model';
+import { mountSliders } from './sliders';
+import { examples, fromHash, History, starting, toHash } from './state';
+import type { State } from './state';
+import { mountFrequencyPlot } from './views/frequency';
+import { mountPlane } from './views/plane';
+import { mountSurface } from './views/surface';
+import { mountTimePlot } from './views/time';
+
+const byId = <T extends HTMLElement>(id: string): T => {
+  const found = document.getElementById(id);
+  if (!found) throw new Error('Missing element ' + id);
+  return found as T;
+};
+const tones: readonly Tone[] = ['input', 'system', 'output'];
+const symbols: Record<Tone, { time: string; transform: string }> = {
+  input: { time: 'x', transform: 'X' }, system: { time: 'h', transform: 'H' }, output: { time: 'y', transform: 'Y' },
+};
+
+let state: State = fromLink() ?? structuredClone(starting);
+let solution: Solution;
+/** What the plots show, which is an older solution while an entry is half typed. */
+let shown: Solution;
+/** Values of sliders that are gone, for when their letter returns. */
+const remembered = new Map<string, number>();
+/** Ranges set by zooming or panning. Null follows the fit. */
+let timeWindow: Interval | null = null;
+let omegaWindow: Interval | null = null;
+let linearLimit: number | null = null;
+let planeLimit: number | null = null;
+let fitWhenZoomed: Solution['fit'] | null = null;
+let timeCursor: number | null = null;
+let probe = 1;
+let quantity: 'magnitude' | 'phase' = 'magnitude';
+let scale: 'log' | 'linear' = 'log';
+let planeMode: 'map' | 'surface' = 'map';
+let adding: 'pole' | 'zero' | null = null;
+let outputAs: 'time' | 'transform' = 'time';
+
+// Entries
+
+function fromLink(): State | null {
+  const next = fromHash(location.hash);
+  try {
+    // An entry that cannot be typeset would stop the page.
+    if (next) for (const latex of [next.input, next.system, next.poles, next.zeros, next.gain]) convertLatexToMarkup(latex);
+    return next;
+  } catch {
+    return null;
+  }
+}
+function read(latex: string): Entry {
+  try {
+    const node = parse(latex);
+    return node ? { kind: 'formula', node } : { kind: 'empty' };
+  } catch (error) {
+    if (error instanceof EntryError) return { kind: 'error', message: error.message };
+    throw error;
+  }
+}
+function readRoots(): Entry {
+  try {
+    const poles = parseList(state.poles);
+    const zeros = parseList(state.zeros);
+    const gain = parse(state.gain);
+    if (!gain) return { kind: 'error', message: 'Enter a gain.' };
+    return { kind: 'roots', poles, zeros, gain };
+  } catch (error) {
+    if (error instanceof EntryError) return { kind: 'error', message: error.message };
+    throw error;
+  }
+}
+const inputEntry = () => read(state.input);
+const systemEntry = () => state.mode === 'roots' ? readRoots() : read(state.system);
+const sliderValues = () => new Map(Object.entries(state.values));
+/** Gives each letter in the entries a value and drops the values of other letters. */
+function settleValues() {
+  const [input, system] = [inputEntry(), systemEntry()];
+  if (input.kind === 'error' || system.kind === 'error') return;
+  for (const [each, value] of Object.entries(state.values)) remembered.set(each, value);
+  state.values = Object.fromEntries(sliderNames(input, system).map((each) => [each, state.values[each] ?? remembered.get(each) ?? 1]));
+}
+settleValues();
+const history = new History(state);
+
+function field(id: string, label: string, key: 'input' | 'system' | 'poles' | 'zeros' | 'gain', list = false): Field {
+  const made = mountField(byId(id), {
+    label, list, value: state[key],
+    onChange(latex) {
+      state[key] = latex;
+      typedAt = performance.now();
+      unrecorded = true;
+      changed();
+    },
+    onFocus() { active = made; },
+    onEnter: finishEntry,
+    onEscape: finishEntry,
+    onUndo: step,
+  });
+  return made;
+}
+let active: Field;
+/** True while typing waits for its step of undo. */
+let unrecorded = false;
+/** Closes the step for typing before another kind of change starts. */
+function finishTyping() {
+  if (!unrecorded) return;
+  clearTimeout(recordLater);
+  record();
+}
+/** When the last key changed an entry. Half typed entries get a moment before the page reacts to them. */
+let typedAt = -Infinity;
+const pause = 600;
+const typing = () => performance.now() - typedAt < pause;
+let settleLater = 0;
+function finishEntry() {
+  delete byId('app').dataset.editing;
+  settle();
+}
+function settle() {
+  clearTimeout(settleLater);
+  if (typedAt === -Infinity) return;
+  typedAt = -Infinity;
+  schedule(true);
+}
+const fields = {
+  input: field('input-field', 'Input', 'input'),
+  system: field('system-field', 'System', 'system'),
+  poles: field('poles-field', 'Poles', 'poles', true),
+  zeros: field('zeros-field', 'Zeros', 'zeros', true),
+  gain: field('gain-field', 'Gain', 'gain'),
+};
+active = fields.system;
+mountKeypad(byId('keypad'), () => active);
+
+const sliders = mountSliders(byId('sliders'), (name, value, done) => {
+  finishTyping();
+  state.values[name] = value;
+  changed(done);
+});
+
+/** Writes the state into the page after a drag, an example, undo or a link. */
+function showEntries() {
+  for (const key of ['input', 'system', 'poles', 'zeros', 'gain'] as const) {
+    if (fields[key].value !== state[key]) fields[key].setValue(state[key]);
+  }
+  byId('formula-row').hidden = state.mode === 'roots';
+  byId('roots-rows').hidden = state.mode === 'formula';
+  byId('mode-formula').setAttribute('aria-pressed', String(state.mode === 'formula'));
+  byId('mode-roots').setAttribute('aria-pressed', String(state.mode === 'roots'));
+}
+
+// Changes
+
+let recordLater = 0;
+function changed(settled = false) {
+  schedule(true);
+  clearTimeout(recordLater);
+  recordLater = window.setTimeout(settled ? record : recordAtRest, settled ? 0 : pause + 150);
+}
+/** A drag that pauses with the button down is still one step for undo. */
+let pressed = false;
+for (const [type, down] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false]] as const) {
+  window.addEventListener(type, () => { pressed = down; }, { capture: true, passive: true });
+}
+function recordAtRest() {
+  if (pressed) recordLater = window.setTimeout(recordAtRest, pause);
+  else record();
+}
+function record() {
+  unrecorded = false;
+  // Drop the values of letters that are gone first. Undo would take that for a change of its own.
+  settleValues();
+  history.record(state);
+  showHistory();
+  // Other apps can block this inside a frame.
+  try { window.history.replaceState(null, '', toHash(state)); } catch { /* The page works without it. */ }
+}
+function showHistory() {
+  byId<HTMLButtonElement>('undo').disabled = !history.canUndo;
+  byId<HTMLButtonElement>('redo').disabled = !history.canRedo;
+}
+function replace(next: State | null) {
+  if (!next) {
+    showHistory();
+    return;
+  }
+  clearTimeout(recordLater);
+  typedAt = -Infinity;
+  unrecorded = false;
+  refit = true;
+  state = next;
+  settleValues();
+  showEntries();
+  schedule(true);
+  showHistory();
+}
+function step(direction: 'undo' | 'redo') {
+  // Keep what was typed in the last moment.
+  clearTimeout(recordLater);
+  settleValues();
+  history.record(state);
+  replace(history[direction]());
+  try { window.history.replaceState(null, '', toHash(state)); } catch { /* The page works without it. */ }
+}
+
+let frame = 0;
+let stale = true;
+/** Set when values come from outside the sliders, so that their ranges follow. */
+let refit = false;
+function schedule(solveAgain = false) {
+  stale ||= solveAgain;
+  if (!frame) frame = requestAnimationFrame(refresh);
+}
+
+// Plots
+
+interface Cell {
+  host: HTMLElement;
+  box: HTMLElement;
+  missing: HTMLElement;
+}
+const plots = byId('plots');
+const cells = new Map<string, Cell>();
+for (const row of ['time', 'frequency', 'plane'] as const) {
+  tones.forEach((tone) => {
+    const box = plots.querySelector<HTMLElement>('[data-row="' + row + '"] .cell[data-tone="' + tone + '"]')!;
+    const { time, transform } = symbols[tone];
+    const symbol = row === 'time' ? time + '(t)' : row === 'frequency' ? transform + '(j\\omega)' : transform + '(s)';
+    const words = row === 'time' ? time + '(t)' : row === 'frequency' ? transform + '(jω)' : transform + '(s)';
+    box.innerHTML = '<div class="cell-plot"></div><p class="cell-missing" hidden></p><span class="cell-name" aria-hidden="true"></span>'
+      + '<button type="button" class="icon-button enlarge" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true">'
+      + '<path d="M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6"/></svg></button>';
+    box.querySelector('.cell-name')!.innerHTML = convertLatexToMarkup(symbol);
+    const enlarge = box.querySelector<HTMLButtonElement>('.enlarge')!;
+    enlarge.setAttribute('aria-label', 'Enlarge ' + words);
+    enlarge.title = 'Enlarge';
+    enlarge.addEventListener('click', () => setEnlarged(box.classList.contains('enlarged') ? null : box));
+    cells.set(row + '-' + tone, { box, host: box.querySelector<HTMLElement>('.cell-plot')!, missing: box.querySelector<HTMLElement>('.cell-missing')! });
+  });
+}
+const cell = (row: string, tone: Tone) => cells.get(row + '-' + tone)!;
+
+function setEnlarged(box: HTMLElement | null) {
+  const before = plots.querySelector<HTMLElement>('.cell.enlarged');
+  for (const each of [before, box]) {
+    const button = each?.querySelector<HTMLButtonElement>('.enlarge');
+    if (!button) continue;
+    const word = each === box ? 'Shrink' : 'Enlarge';
+    button.setAttribute('aria-label', button.getAttribute('aria-label')!.replace(/^\w+/, word));
+    button.title = word;
+    button.querySelector('path')!.setAttribute('d', each === box ? 'M19 10h-5V5M14 10l6-6M5 14h5v5M10 14l-6 6' : 'M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6');
+  }
+  if (before) {
+    before.classList.remove('enlarged');
+    before.closest('.row')!.classList.remove('has-enlarged');
+    before.querySelector('.enlarge')!.setAttribute('aria-pressed', 'false');
+  }
+  plots.classList.toggle('has-enlarged', box !== null);
+  if (box) {
+    box.classList.add('enlarged');
+    box.closest('.row')!.classList.add('has-enlarged');
+    box.querySelector('.enlarge')!.setAttribute('aria-pressed', 'true');
+  } else before?.querySelector<HTMLButtonElement>('.enlarge')!.focus();
+}
+
+const remember = () => { fitWhenZoomed ??= shown.fit; };
+const setTimeWindow = (next: Interval) => { remember(); timeWindow = next; schedule(); };
+const setOmegaWindow = (next: Interval) => {
+  remember();
+  if (scale === 'linear') linearLimit = next[1];
+  else omegaWindow = next;
+  schedule();
+};
+const shownOmega = (fit: Solution['fit']): Interval => {
+  if (scale === 'log') return omegaWindow ?? fit.omega;
+  const limit = linearLimit ?? fit.linear;
+  return [limit / 1000, limit];
+};
+const setPlaneLimit = (next: number) => { remember(); planeLimit = next; schedule(); };
+const setProbe = (omega: number | null) => {
+  if (omega === null) return;
+  probe = omega;
+  schedule();
+};
+
+const timePlots = tones.map((tone) => mountTimePlot(cell('time', tone).host, {
+  name: symbols[tone].time + '(t)', tone,
+  onCursor(t) { timeCursor = t; schedule(); },
+  onWindow: setTimeWindow,
+}));
+const frequencyPlots = tones.map((tone) => mountFrequencyPlot(cell('frequency', tone).host, {
+  name: symbols[tone].transform + '(jω)', tone, onCursor: setProbe, onWindow: setOmegaWindow,
+}));
+
+const mapHost = document.createElement('div');
+const surfaceHost = document.createElement('div');
+mapHost.className = surfaceHost.className = 'plane-layer';
+surfaceHost.hidden = true;
+cell('plane', 'system').host.append(mapHost, surfaceHost);
+const surfaceViews = byId('surface-views');
+const surface = mountSurface(surfaceHost, {
+  onProbe: setProbe,
+  onView(view) {
+    for (const button of surfaceViews.children) button.setAttribute('aria-pressed', String((button as HTMLButtonElement).value === view));
+  },
+});
+surfaceViews.addEventListener('click', (event) => {
+  const button = (event.target as Element).closest('button');
+  if (button) surface.setView(button.value as 'angle' | 'along');
+});
+
+const planes = tones.map((tone) => mountPlane(tone === 'system' ? mapHost : cell('plane', tone).host, {
+  name: symbols[tone].transform + '(s)', tone, onProbe: setProbe, onLimit: setPlaneLimit,
+  onFit() { planeLimit = null; schedule(); },
+  ...(tone === 'system' ? { onMove: moveTo, onAdd: addAt, onRemove: removeAt } : {}),
+}));
+
+// Editing the system on the map
+
+/** The system as it was when a drag began, so that rounding does not pile up from frame to frame. */
+let dragged: { system: Factored; index: number } | null = null;
+
+function nearestRoot(system: Factored, kind: 'pole' | 'zero', index: number): number {
+  const view = shown.system.picture.plane;
+  if (isMissing(view)) return -1;
+  const mark = kind === 'pole' ? view.poles[index]?.at : view.zeros[index];
+  const roots = kind === 'pole' ? system.poles.map(({ at }) => at) : system.zeros;
+  if (!mark || !roots.length) return -1;
+  return roots.reduce((best, root, i) => magnitude(subtract(root, mark)) < magnitude(subtract(roots[best], mark)) ? i : best, 0);
+}
+function moveTo(kind: 'pole' | 'zero', index: number, to: Complex, done: boolean) {
+  if (!dragged) {
+    finishTyping();
+    const system = systemFactored(systemEntry(), sliderValues());
+    if (!system) return;
+    const found = nearestRoot(system, kind, index);
+    if (found < 0) return;
+    dragged = { system, index: found };
+  }
+  const next = moveRoot(dragged.system, kind, dragged.index, to);
+  if (done) dragged = null;
+  writeSystem(next, done);
+}
+function addAt(kind: 'pole' | 'zero', at: Complex) {
+  finishTyping();
+  const system = systemFactored(systemEntry(), sliderValues());
+  if (system) writeSystem(addRoot(system, kind, at), true);
+  setAdding(null);
+}
+function removeAt(kind: 'pole' | 'zero', index: number) {
+  finishTyping();
+  const system = systemFactored(systemEntry(), sliderValues());
+  if (!system) return;
+  const found = nearestRoot(system, kind, index);
+  if (found >= 0) writeSystem(removeRoot(system, kind, found), true);
+}
+let wroteAt = -Infinity;
+let writeLater = 0;
+function writeSystem(system: Factored, done: boolean) {
+  if (state.mode === 'roots' && !system.delay) writeRoots(system);
+  else {
+    state.mode = 'formula';
+    state.system = entryLatex(system);
+  }
+  // The fields are slow to typeset, so during a drag they follow at a lower rate than the plots.
+  clearTimeout(writeLater);
+  if (done || performance.now() - wroteAt > 100) {
+    wroteAt = performance.now();
+    showEntries();
+  } else writeLater = window.setTimeout(showEntries, 120);
+  changed(done);
+}
+function writeRoots(system: Factored, digits = 4) {
+  state.poles = entryRoots(system.poles.map(({ at }) => at), digits);
+  state.zeros = entryRoots(system.zeros, digits);
+  state.gain = entryNumber(system.gain.re, digits);
+}
+/** The other form of the system, to return to when nothing was edited in between. */
+let kept: { shown: string; state: State } | null = null;
+const rootsText = () => [state.poles, state.zeros, state.gain].join('|');
+function switchMode(mode: State['mode']) {
+  if (state.mode === mode) return;
+  finishTyping();
+  typedAt = -Infinity;
+  const before = structuredClone(state);
+  const shown = state.mode === 'roots' ? rootsText() : state.system;
+  const system = systemFactored(systemEntry(), sliderValues());
+  if (kept && kept.state.mode === mode && kept.shown === shown) {
+    const { system: formula, poles, zeros, gain, values } = kept.state;
+    state = { ...state, system: formula, poles, zeros, gain, values: { ...values, ...state.values } };
+  } else if (system) {
+    // More digits than a drag needs, since this is no edit.
+    if (mode === 'roots') writeRoots(system, 7);
+    else state.system = entryLatex(system, 7);
+  } else if (mode === 'roots') return;
+  else {
+    // The formula from before would come back without a word. Stay with the entry that needs attention.
+    const broken = (['poles', 'zeros'] as const).find((key) => { try { parseList(state[key]); return false; } catch { return true; } });
+    fields[broken ?? 'gain'].focus();
+    return;
+  }
+  state.mode = mode;
+  kept = { shown: mode === 'roots' ? rootsText() : state.system, state: before };
+  showEntries();
+  changed(true);
+}
+function setAdding(next: typeof adding) {
+  adding = next;
+  byId('add-pole').setAttribute('aria-pressed', String(next === 'pole'));
+  byId('add-zero').setAttribute('aria-pressed', String(next === 'zero'));
+  schedule();
+}
+
+// Notices and formulas
+
+const marks: Record<Notice['level'], string> = {
+  good: '<path d="m5 12.500 4.500 4.500L19 7.500"/>',
+  caution: '<path d="M12 4 2.800 20h18.400zM12 10v4.500M12 17.200v.1"/>',
+  stop: '<circle cx="12" cy="12" r="8.500"/><path d="m8.800 8.800 6.400 6.400M15.200 8.800l-6.400 6.400"/>',
+};
+const words: Record<Notice['level'], string> = { good: '', caution: 'Caution. ', stop: 'No output. ' };
+
+const shownNotices = new Map<Tone, string>();
+function showNotices(tone: Tone, notices: readonly Notice[]) {
+  const key = JSON.stringify(notices);
+  if (shownNotices.get(tone) === key) return;
+  shownNotices.set(tone, key);
+  const list = byId(tone + '-notices');
+  list.replaceChildren(...notices.map((notice) => {
+    const item = document.createElement('li');
+    item.dataset.level = notice.level;
+    item.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + marks[notice.level] + '</svg><span></span>';
+    const text = item.querySelector('span')!;
+    text.textContent = notice.text;
+    if (words[notice.level] && tone === 'output') {
+      const prefix = document.createElement('span');
+      prefix.className = 'screen-reader';
+      prefix.textContent = words[notice.level];
+      text.prepend(prefix);
+    }
+    if (notice.fix === 'switch-on' && tone !== 'output') {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'fix';
+      button.textContent = '× u(t)';
+      button.setAttribute('aria-label', 'Multiply by u(t)');
+      button.addEventListener('click', (event) => {
+        switchOn(tone);
+        // The button goes away with its notice, so keep the place of a keyboard user.
+        if (event.detail === 0) fields[tone].focus();
+      });
+      item.append(button);
+    }
+    return item;
+  }));
+}
+/** Speaks after changes pause, and only when there is something new to say. */
+const announcer = byId('announcer');
+let announceLater = 0;
+let spoken = '';
+function announce(text: string) {
+  clearTimeout(announceLater);
+  announcer.textContent = text;
+}
+function announceResult() {
+  clearTimeout(announceLater);
+  announceLater = window.setTimeout(() => {
+    const { input, system, output } = solution;
+    const stop = [['Input', input], ['System', system]].flatMap(([who, side]) =>
+      (side as Side).notices.filter(({ level }) => level === 'stop').map(({ text }) => who + '. ' + text));
+    const result = output.notices.map(({ level, text }) => words[level] + text);
+    const next = (stop.length ? stop : result).join(' ');
+    if (next === spoken) return;
+    spoken = next;
+    announcer.textContent = next;
+  }, 1000);
+}
+function switchOn(tone: 'input' | 'system') {
+  finishTyping();
+  const entry = read(state[tone]);
+  if (entry.kind !== 'formula') return;
+  state[tone] = (entry.node.kind === 'sum' ? '\\left(' + state[tone] + '\\right)' : state[tone]) + 'u\\left(t\\right)';
+  showEntries();
+  changed(true);
+}
+
+const name = (tone: Tone, domain: Domain) => domain === 'time' ? symbols[tone].time + '\\left(t\\right)'
+  : symbols[tone].transform + (domain === 's' ? '\\left(s\\right)' : '\\left(\\omega\\right)');
+const shownMarkup = new Map<string, string>();
+function typeset(id: string, latex: string) {
+  if (shownMarkup.get(id) === latex) return;
+  shownMarkup.set(id, latex);
+  // Match the tight spacing of the entry fields.
+  byId(id).innerHTML = latex ? convertLatexToMarkup(latex, { registers: { thinmuskip: { glue: { dimension: 1, unit: 'mu' } } } }) : '';
+}
+
+function showOutputFormula(side: Side) {
+  const asTime = outputAs === 'time';
+  typeset('output-label', name('output', asTime ? 'time' : 's') + '=');
+  const latex = asTime ? side.timeFormula && timeFormulaLatex(side.timeFormula) : side.transform && transformLatex(side.transform);
+  const box = byId('output-formula');
+  if (latex) {
+    box.classList.remove('formula-note');
+    typeset('output-formula', latex);
+    return;
+  }
+  shownMarkup.delete('output-formula');
+  box.classList.add('formula-note');
+  const { time, plane } = side.picture;
+  box.textContent = isMissing(time) ? 'No output' : asTime ? 'No short formula. See the plot.'
+    : isMissing(plane) ? plane.missing : 'No short formula.';
+}
+
+// Drawing
+
+const lastGood: { solution: Solution | null } = { solution: null };
+const unfinished = (entry: Entry) => entry.kind === 'error';
+/** True while the page shows the state from before the last few keys. */
+let held = false;
+
+function ratio(a: number, b: number) { return Math.max(a / b, b / a); }
+/** Drops a zoom once the entries have changed so much that it no longer fits. */
+function checkZoom() {
+  if (!fitWhenZoomed) return;
+  const { fit } = solution;
+  const span = ([lo, hi]: Interval) => hi - lo;
+  if (timeWindow && ratio(span(fit.time), span(fitWhenZoomed.time)) > 4) timeWindow = null;
+  if (omegaWindow && ratio(fit.omega[1], fitWhenZoomed.omega[1]) > 30) omegaWindow = null;
+  if (linearLimit && ratio(fit.linear, fitWhenZoomed.linear) > 4) linearLimit = null;
+  if (planeLimit && ratio(fit.plane, fitWhenZoomed.plane) > 4) planeLimit = null;
+  if (!timeWindow && !omegaWindow && !linearLimit && !planeLimit) fitWhenZoomed = null;
+}
+
+function refresh() {
+  frame = 0;
+  const input = inputEntry();
+  const system = systemEntry();
+  if (stale) {
+    stale = false;
+    const names = sliderNames(input, system);
+    const waiting = typing();
+    const values = new Map(names.map((each) => [each, state.values[each] ?? remembered.get(each) ?? 1]));
+    // While an entry is half typed, keep its sliders and the last plots.
+    // During a drag they stay too, so that the map does not move under the pointer.
+    if (!unfinished(input) && !unfinished(system) && !dragged && !waiting) {
+      for (const [each, value] of Object.entries(state.values)) remembered.set(each, value);
+      state.values = Object.fromEntries(values);
+      sliders.update(names, state.values, refit);
+      refit = false;
+    }
+    solution = solve({ input, system, values });
+    clearTimeout(settleLater);
+    if (waiting) settleLater = window.setTimeout(settle, pause);
+    const doubtful = tones.some((tone) => solution[tone].notices.some(({ level }) => level !== 'good'));
+    if (waiting && doubtful && lastGood.solution) {
+      // Hold everything until typing pauses, so that no error flashes by.
+      held = true;
+      plots.classList.add('stale');
+      shown = lastGood.solution;
+      draw();
+      return;
+    }
+    held = false;
+    if (!unfinished(input) && !unfinished(system)) {
+      checkZoom();
+      // A new system can leave the probe far from anything of interest.
+      const [slow, fast] = solution.fit.omega;
+      const margin = (fast / slow) ** 0.05;
+      if (Math.abs(probe) > fast / margin || (probe !== 0 && Math.abs(probe) < slow * margin)) probe = Math.sqrt(slow * fast);
+      followTone();
+    }
+    typeset('input-label', name('input', solution.input.domain ?? 'time') + '=');
+    typeset('system-label', name('system', solution.system.domain ?? 's') + '=');
+    showNotices('input', solution.input.notices);
+    showNotices('system', solution.system.notices);
+    showNotices('output', solution.output.notices);
+    showOutputFormula(solution.output);
+    announceResult();
+    const editable = systemFactored(system, sliderValues()) !== null;
+    byId('mode-roots').toggleAttribute('disabled', state.mode === 'formula' && !editable);
+    byId('add-pole').toggleAttribute('disabled', !editable);
+    byId('add-zero').toggleAttribute('disabled', !editable);
+    if (!editable && adding) setAdding(null);
+  }
+  const half = held || unfinished(input) || unfinished(system);
+  if (!half) lastGood.solution = solution;
+  plots.classList.toggle('stale', half);
+  shown = half && lastGood.solution ? lastGood.solution : solution;
+  draw();
+}
+
+/** Starts the probe on the slowest tone of an everlasting input, since the spectrum is empty elsewhere. */
+let followed = '';
+function followTone() {
+  const { spectrum } = solution.input.picture;
+  const key = state.input;
+  if (followed === key || isMissing(spectrum)) return;
+  followed = key;
+  if (spectrum.at) return;
+  const tones = spectrum.lines(solution.fit.omega[1]).map(({ omega }) => Math.abs(omega)).filter((omega) => omega > 0);
+  if (tones.length) probe = Math.min(...tones);
+}
+
+function present(row: string, tone: Tone, view: object, reason = true): boolean {
+  const { host, missing } = cell(row, tone);
+  const gone = isMissing(view);
+  host.hidden = gone;
+  missing.hidden = !gone;
+  if (gone) missing.textContent = reason ? view.missing : 'No output';
+  return !gone;
+}
+
+function draw() {
+  const { fit } = shown;
+  const time = timeWindow ?? fit.time;
+  const omega = shownOmega(fit);
+  const limit = planeLimit ?? fit.plane;
+  const parts = byId<HTMLInputElement>('show-parts').checked;
+  const vectors = byId<HTMLInputElement>('show-vectors').checked;
+  const open = (row: string) => !plots.querySelector('[data-row="' + row + '"]')!.classList.contains('folded');
+  tones.forEach((tone, i) => {
+    const { picture } = shown[tone];
+    if (open('time') && present('time', tone, picture.time) && !isMissing(picture.time)) {
+      timePlots[i].update({ view: picture.time, window: time, cursor: timeCursor, parts: parts && tone === 'output' });
+    }
+    if (open('frequency') && present('frequency', tone, picture.spectrum, tone !== 'output' || !isMissing(picture.time)) && !isMissing(picture.spectrum)) {
+      frequencyPlots[i].update({ view: picture.spectrum, window: omega, scale, quantity, cursor: probe });
+    }
+    if (open('plane') && present('plane', tone, picture.plane, tone !== 'output' || !isMissing(picture.time)) && !isMissing(picture.plane)) {
+      if (tone === 'system' && planeMode === 'surface') {
+        surface.update({ view: picture.plane, limit, probe, vectors, whole: byId<HTMLInputElement>('whole-surface').checked });
+      } else {
+        const editable = tone === 'system' && !byId('add-pole').hasAttribute('disabled');
+        planes[i].update({ view: picture.plane, limit, probe, vectors, editable, adding: editable ? adding : null });
+      }
+    }
+  });
+}
+
+// Controls
+
+byId('mode-formula').addEventListener('click', () => switchMode('formula'));
+byId('mode-roots').addEventListener('click', () => switchMode('roots'));
+for (const as of ['time', 'transform'] as const) {
+  byId('output-' + as).addEventListener('click', () => {
+    outputAs = as;
+    byId('output-time').setAttribute('aria-pressed', String(as === 'time'));
+    byId('output-transform').setAttribute('aria-pressed', String(as === 'transform'));
+    showOutputFormula(solution.output);
+  });
+}
+
+function choices(attribute: string, pick: (value: string) => void) {
+  const buttons = [...plots.querySelectorAll<HTMLButtonElement>('button[data-' + attribute + ']')];
+  for (const button of buttons) {
+    button.addEventListener('click', () => {
+      for (const other of buttons) other.setAttribute('aria-pressed', String(other === button));
+      pick(button.dataset[attribute]!);
+      schedule();
+    });
+  }
+}
+choices('quantity', (value) => { quantity = value as typeof quantity; });
+choices('scale', (value) => { scale = value as typeof scale; });
+choices('plane', (value) => {
+  planeMode = value as typeof planeMode;
+  mapHost.hidden = planeMode === 'surface';
+  surfaceHost.hidden = planeMode === 'map';
+  byId('whole-label').hidden = surfaceViews.hidden = planeMode === 'map';
+  if (planeMode === 'surface') setAdding(null);
+});
+for (const id of ['show-parts', 'show-vectors', 'whole-surface']) byId(id).addEventListener('change', () => schedule());
+byId('add-pole').addEventListener('click', (event) => startAdding('pole', event.detail === 0));
+byId('add-zero').addEventListener('click', (event) => startAdding('zero', event.detail === 0));
+function startAdding(kind: 'pole' | 'zero', byKeyboard: boolean) {
+  if (planeMode === 'surface') plots.querySelector<HTMLButtonElement>('[data-plane="map"]')!.click();
+  setAdding(adding === kind ? null : kind);
+  // On a phone the system map can lie below the screen.
+  if (adding) mapHost.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  // A click from the keyboard reports no press count. Go to the map, where the arrows place the root.
+  if (adding && byKeyboard) mapHost.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
+}
+
+for (const row of plots.querySelectorAll<HTMLElement>('.row')) {
+  const kind = row.dataset.row!;
+  for (const button of row.querySelectorAll<HTMLButtonElement>('[data-zoom]')) {
+    button.addEventListener('click', () => zoom(kind, button.dataset.zoom!));
+  }
+  const fold = row.querySelector<HTMLButtonElement>('.fold')!;
+  fold.addEventListener('click', () => {
+    if (plots.classList.contains('has-enlarged')) {
+      setEnlarged(null);
+      fold.focus();
+    }
+    const folded = row.classList.toggle('folded');
+    fold.setAttribute('aria-expanded', String(!folded));
+    schedule();
+  });
+}
+function zoom(kind: string, how: string) {
+  const factor = how === 'in' ? 0.5 : 2;
+  const { fit } = shown;
+  if (kind === 'time') {
+    if (how === 'fit') timeWindow = null;
+    else {
+      const [lo, hi] = timeWindow ?? fit.time;
+      // Zoom about zero while it is in view, since signals start there.
+      const about = lo <= 0 && hi >= 0 ? 0 : (lo + hi) / 2;
+      setTimeWindow([about + (lo - about) * factor, about + (hi - about) * factor]);
+    }
+  } else if (kind === 'frequency') {
+    if (how === 'fit') omegaWindow = linearLimit = null;
+    else {
+      const [lo, hi] = shownOmega(fit);
+      if (scale === 'linear') setOmegaWindow([lo * factor, hi * factor]);
+      else {
+        const middle = Math.sqrt(lo * hi);
+        const reach = Math.max(0.15, Math.log(hi / lo) / 2 * factor);
+        setOmegaWindow([middle * Math.exp(-reach), middle * Math.exp(reach)]);
+      }
+    }
+  } else if (how === 'fit') planeLimit = null;
+  else setPlaneLimit((planeLimit ?? fit.plane) * factor);
+  schedule();
+}
+
+/** A tall window has room for the keypad. A short one shows it while a field has focus, unless it was opened or closed by hand. */
+const keypadToggle = byId('keypad-toggle');
+const tall = matchMedia('(min-height: 54rem)');
+let keypadChoice: 'open' | 'closed' | null = null;
+function showKeypad() {
+  const { dataset } = byId('app');
+  dataset.keypad = keypadChoice ?? (tall.matches ? 'open' : 'auto');
+  keypadToggle.setAttribute('aria-pressed', String(dataset.keypad === 'open' || (dataset.keypad === 'auto' && 'editing' in dataset)));
+}
+showKeypad();
+tall.addEventListener('change', showKeypad);
+new MutationObserver(showKeypad).observe(byId('app'), { attributes: true, attributeFilter: ['data-editing'] });
+// Leave the caret in its field.
+keypadToggle.addEventListener('pointerdown', (event) => event.preventDefault());
+keypadToggle.addEventListener('click', () => {
+  keypadChoice = keypadToggle.getAttribute('aria-pressed') === 'true' ? 'closed' : 'open';
+  showKeypad();
+});
+// Focus passes through nothing on its way from a field to a key, so wait a moment before hiding the keys.
+let leaving = 0;
+const editing = (event: FocusEvent) => event.target instanceof Element && event.target.closest('.entry-field, .keypad') !== null;
+byId('app').addEventListener('focusin', (event) => {
+  if (!editing(event)) return;
+  clearTimeout(leaving);
+  byId('app').dataset.editing = '';
+});
+byId('app').addEventListener('focusout', (event) => {
+  if (!editing(event)) return;
+  clearTimeout(leaving);
+  leaving = window.setTimeout(() => { delete byId('app').dataset.editing; }, 150);
+  settle();
+});
+// On a phone the keypad sits on top of the system keyboard.
+if (visualViewport) {
+  const view = visualViewport;
+  const follow = () => {
+    const covered = Math.max(0, innerHeight - view.height - view.offsetTop);
+    byId('app').style.setProperty('--keyboard', covered + 'px');
+  };
+  view.addEventListener('resize', follow);
+  view.addEventListener('scroll', follow);
+}
+
+const picker = byId<HTMLSelectElement>('examples');
+picker.append(...examples.map((example, i) => new Option(example.name, String(i))));
+picker.addEventListener('change', () => {
+  const chosen = examples[Number(picker.value)];
+  picker.value = '';
+  if (!chosen) return;
+  clearTimeout(recordLater);
+  history.record(state);
+  state = structuredClone({ ...starting, values: {}, ...chosen.state });
+  timeWindow = omegaWindow = linearLimit = planeLimit = fitWhenZoomed = null;
+  probe = 1;
+  followed = '';
+  refit = true;
+  showEntries();
+  changed(true);
+});
+
+byId('undo').addEventListener('click', () => step('undo'));
+byId('redo').addEventListener('click', () => step('redo'));
+document.addEventListener('keydown', (event) => {
+  const typing = event.composedPath().some((node) => (node instanceof HTMLInputElement && node.type === 'text')
+    || (node instanceof HTMLElement && node.tagName === 'MATH-FIELD'));
+  if (event.key === 'Escape' && !byId<HTMLDialogElement>('help-dialog').open) {
+    if (adding) setAdding(null);
+    else if (plots.classList.contains('has-enlarged')) setEnlarged(null);
+  }
+  if (typing || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+  const key = event.key.toLowerCase();
+  if (key !== 'z' && key !== 'y') return;
+  event.preventDefault();
+  step(key === 'y' || event.shiftKey ? 'redo' : 'undo');
+});
+
+const share = byId<HTMLButtonElement>('share');
+share.addEventListener('click', async () => {
+  record();
+  const link = location.origin + location.pathname + toHash(state);
+  try {
+    await navigator.clipboard.writeText(link);
+    share.textContent = 'Copied';
+    announce('Link copied.');
+  } catch {
+    // Without clipboard access the address bar still has the link.
+    share.textContent = 'Link is in the address bar';
+  }
+  setTimeout(() => { share.textContent = 'Copy link'; }, 1800);
+});
+window.addEventListener('pagehide', record);
+window.addEventListener('hashchange', () => {
+  const next = fromLink();
+  if (!next || toHash(next) === toHash(state)) return;
+  history.record(state);
+  replace(next);
+  record();
+});
+
+const help = byId<HTMLDialogElement>('help-dialog');
+byId('help').addEventListener('click', () => help.showModal());
+help.addEventListener('click', (event) => { if (event.target === help) help.close(); });
+
+const theme = byId<HTMLSelectElement>('theme');
+theme.value = document.documentElement.dataset.theme ?? 'system';
+theme.addEventListener('change', () => {
+  document.documentElement.dataset.theme = theme.value;
+  try { localStorage.setItem('ltisyscalc-theme', theme.value); } catch { /* The choice lasts until the page closes. */ }
+});
+
+showEntries();
+refresh();
+document.body.classList.add('ready');

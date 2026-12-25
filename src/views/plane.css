@@ -1,0 +1,98 @@
+/* The flat map and the magnitude surface share these marks. */
+.plane-view { position: relative; width: 100%; height: 100%; overflow: hidden; border-radius: inherit; }
+/* The canvas reads its colors from these properties. */
+.plane-view canvas {
+  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+  color: var(--tone, var(--system)); background-color: var(--figure); outline: 0 solid var(--muted);
+}
+.plane-marks { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.plane-marks > g { pointer-events: none; }
+.plane-marks:focus-visible { outline-offset: -2px; border-radius: 0.3rem; }
+.plane-marks:focus:not(:focus-visible) { outline: none; }
+.plane-marks[data-cursor="grab"] { cursor: grab; }
+.plane-marks[data-cursor="drag"] { cursor: grabbing; }
+.plane-marks[data-cursor="probe"] { cursor: ns-resize; }
+.plane-marks[data-cursor="add"] { cursor: crosshair; }
+.plane-marks[data-cursor="turn"] { cursor: grab; }
+
+.plane-view :is([data-origin="input"], [data-origin="system"], [data-origin="unknown"]) { --mark: var(--muted); }
+.plane-view [data-origin="input"] { --mark: var(--input); }
+.plane-view [data-origin="system"], .plane-view [data-origin="both"] { --mark: var(--system); }
+
+.plane-view text {
+  font-size: 11px; font-variant-numeric: tabular-nums; fill: var(--muted);
+  stroke: var(--figure); stroke-width: 3px; stroke-linejoin: round; paint-order: stroke;
+}
+.plane-view .plane-name { font-size: 12.5px; font-style: italic; fill: var(--ink); }
+.plane-view .plane-count { font-weight: 650; fill: var(--ink); }
+.plane-view .plane-length { font-weight: 600; fill: var(--ink); }
+.plane-view .plane-bubble { font-size: 12.5px; font-weight: 600; fill: var(--ink); stroke-width: 4.5px; }
+
+.plane-view[data-large] text { font-size: 13px; }
+.plane-view[data-large] :is(.plane-name, .plane-bubble) { font-size: 15px; }
+
+.plane-roc { fill: var(--tone-tint); opacity: 0.75; }
+.plane-grid, .plane-axis, .plane-edge, .plane-vector, .plane-angle { fill: none; }
+.plane-grid { stroke: var(--grid); }
+.plane-view canvas:not([hidden]) ~ .plane-marks .plane-grid { stroke: var(--axis); opacity: 0.16; }
+.plane-axis { stroke: var(--axis); }
+.plane-omega[data-inside="true"] { stroke: var(--ink); stroke-width: 1.5; }
+.plane-omega[data-inside="false"] { stroke-dasharray: 5 4; }
+.plane-edge { stroke: var(--tone); stroke-width: 1.2; stroke-dasharray: 2 3; opacity: 0.8; }
+
+.plane-vector { stroke: var(--mark); stroke-width: 1.6; opacity: 0.85; }
+.plane-vector[data-kind="zero"] { stroke-dasharray: 5 4; }
+.plane-angle { stroke: var(--mark); stroke-width: 1.2; }
+.plane-halo { fill: none; stroke: var(--figure); stroke-width: 6.5; stroke-linecap: round; }
+.plane-stroke { fill: none; stroke: var(--mark); stroke-width: 2.4; stroke-linecap: round; }
+/* Marks of the input are hollow, so that the origin does not rest on color alone. */
+.plane-stroke[data-origin="input"] { stroke-width: 4; }
+.plane-core { fill: none; stroke: var(--figure); stroke-width: 1.3; stroke-linecap: round; }
+.plane-hole { fill: var(--figure); }
+.plane-ring { fill: none; stroke: none; }
+.plane-root:focus { outline: none; }
+.plane-root[data-active] .plane-ring { fill: var(--mark, var(--tone-tint)); fill: var(--tone-tint); stroke: var(--tone); stroke-width: 1.2; }
+.plane-root:focus-visible .plane-ring { fill: var(--figure); stroke: var(--accent); stroke-width: 2.4; }
+.plane-ghost { opacity: 0.6; }
+.plane-dot { fill: var(--tone); stroke: var(--figure); stroke-width: 1.4; }
+.plane-probe { fill: var(--ink); stroke: var(--figure); stroke-width: 1.8; }
+.plane-probe[data-active="true"] { stroke: var(--accent); stroke-width: 2.4; }
+.plane-probe-ring { fill: none; stroke: var(--ink); stroke-width: 1.8; }
+.plane-probe-ring[data-active="true"] { stroke: var(--accent); stroke-width: 2.6; }
+.plane-chevron { fill: none; stroke: var(--mark); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.plane-view .plane-chevron-probe { stroke: var(--ink); }
+
+.plane-notes { position: absolute; right: 0.35rem; bottom: 0.3rem; left: 0.35rem; display: flex; flex-direction: column; align-items: flex-start; gap: 0.2rem; pointer-events: none; }
+.plane-notes button {
+  min-height: 1.25rem; padding: 0 0.4rem; border: 1px solid var(--stroke); border-radius: 0.7rem;
+  background: var(--figure); color: var(--muted); font-size: 0.7rem; line-height: 1.2; cursor: pointer; pointer-events: auto;
+}
+.plane-notes button:hover { border-color: var(--axis); color: var(--ink); }
+.plane-note-end { align-self: flex-end; }
+
+.plane-menu { position: absolute; z-index: 2; padding: 0.2rem; border: 1px solid var(--axis); border-radius: 0.35rem; background: var(--figure); }
+.plane-menu button { min-height: 1.9rem; padding: 0 0.6rem; border: 0; border-radius: 0.2rem; background: none; font-size: 0.82rem; white-space: nowrap; cursor: pointer; }
+.plane-menu button:is(:hover, :focus-visible) { background: var(--inset); }
+.plane-menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+/* Marks of the surface */
+.surface-stem { fill: none; stroke: var(--mark); stroke-width: 1.3; }
+.surface-curve { fill: none; stroke: var(--tone); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+.surface-curve[data-inside="false"] { stroke: var(--muted); stroke-dasharray: 5 4; }
+.surface-curve-halo { fill: none; stroke: var(--figure); stroke-width: 5.5; stroke-linejoin: round; stroke-linecap: round; opacity: 0.85; }
+.surface-drop { fill: none; stroke: var(--ink); stroke-width: 1.2; stroke-dasharray: 3 3; }
+.surface-behind { opacity: 0.42; }
+.surface-behind:has(.plane-vector) { opacity: 0.8; }
+.surface-point-ring { fill: none; stroke: var(--ink); stroke-width: 1.8; }
+.plane-view .surface-point { fill: var(--tone); stroke: var(--figure); stroke-width: 1.8; }
+
+@media (pointer: coarse) {
+  .plane-notes button { min-height: 1.9rem; }
+  .plane-menu button { min-height: 2.75rem; }
+}
+@media (forced-colors: active) {
+  .plane-stroke, .plane-chevron, .plane-vector { stroke: CanvasText; }
+  .plane-core, .plane-halo { stroke: Canvas; }
+  .plane-hole { fill: Canvas; }
+}

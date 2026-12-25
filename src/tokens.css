@@ -1,0 +1,50 @@
+/* Blue is the input, violet is the system and orange is the output, everywhere. */
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f5f7fa, #14171c);
+  --figure: light-dark(#fff, #1a1e25);
+  --inset: light-dark(#eef1f6, #222731);
+  --ink: light-dark(#111318, #eceff4);
+  --muted: light-dark(#515760, #aab3c0);
+  --accent: light-dark(#0047d6, #92b7ff);
+  --accent-tint: light-dark(#e8efff, #24324f);
+  --stroke: light-dark(#cfd4db, #3b4350);
+  --grid: light-dark(#e3e7ed, #2c323d);
+  --axis: light-dark(#737b88, #8592a3);
+
+  --input: light-dark(#0066ff, #3d95f5);
+  --system: light-dark(#8125bc, #e3c2ff);
+  --output: light-dark(#e65000, #ff9848);
+  --input-text: light-dark(#0050cc, #7db6ff);
+  --system-text: light-dark(#7420ab, #e3c2ff);
+  --output-text: light-dark(#b23e00, #ffa869);
+  --input-tint: light-dark(#e8f0ff, #1d2f4a);
+  --system-tint: light-dark(#f4e9fb, #35264a);
+  --output-tint: light-dark(#fff0e6, #43291a);
+
+  --caution: light-dark(#8a5a00, #f0c05a);
+  --caution-tint: light-dark(#fff6de, #3a301a);
+  --stop: light-dark(#b3182c, #ff9aa2);
+  --stop-tint: light-dark(#ffebed, #452327);
+
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 16px;
+  line-height: 1.4;
+  color: var(--ink);
+  background: var(--page);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+button, select, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+[data-tone="input"] { --tone: var(--input); --tone-text: var(--input-text); --tone-tint: var(--input-tint); }
+[data-tone="system"] { --tone: var(--system); --tone-text: var(--system-text); --tone-tint: var(--system-tint); }
+[data-tone="output"] { --tone: var(--output); --tone-text: var(--output-text); --tone-tint: var(--output-tint); }
+
+.screen-reader {
+  position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}

@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>LTISysCalc</title>
+  <meta name="description" content="Graphing calculator for linear time invariant systems. Enter an input and a system in t, s or ω and see the output.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%238125bc'/%3E%3Cpath d='M5 23h5c2 0 2-14 5-14s3 10 6 10 2-4 6-4' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <script>
+    // Apply the saved theme before the first paint.
+    try { document.documentElement.dataset.theme = localStorage.getItem('ltisyscalc-theme') ?? 'system'; } catch { /* Storage can be off. */ }
+  </script>
+  <script type="module" src="/src/main.ts"></script>
+</head>
+<body>
+  <header class="bar">
+    <h1 class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 24h6c2.400 0 2.400-16 6-16s3.500 11.500 7 11.500S24.500 15 29 15"/></svg>
+      LTISysCalc
+    </h1>
+    <div class="bar-actions">
+      <button type="button" class="icon-button" id="undo" aria-label="Undo" title="Undo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4.500 11.500 9 16M5 11.500h9.500a4.500 4.500 0 0 1 0 9H12"/></svg></button>
+      <button type="button" class="icon-button" id="redo" aria-label="Redo" title="Redo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 7 4.500 4.500L15 16M19 11.500H9.500a4.500 4.500 0 0 0 0 9H12"/></svg></button>
+      <label class="menu"><span class="screen-reader">Examples</span><select id="examples"><option value="">Examples</option></select></label>
+      <button type="button" class="text-button" id="keypad-toggle" aria-pressed="false" aria-controls="keypad">Keypad</button>
+      <button type="button" class="text-button" id="share">Copy link</button>
+      <button type="button" class="text-button" id="help">Help</button>
+      <label class="menu"><span class="screen-reader">Theme</span>
+        <select id="theme"><option value="system">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select>
+      </label>
+    </div>
+  </header>
+
+  <p class="screen-reader" id="announcer" role="status"></p>
+  <main id="app">
+    <div class="entries">
+      <section class="entry" data-tone="input" aria-labelledby="input-title">
+        <header><h2 id="input-title">Input</h2></header>
+        <div class="entry-row"><span class="entry-label" id="input-label"></span><div class="entry-field" id="input-field"></div></div>
+        <ul class="notices" id="input-notices"></ul>
+      </section>
+      <span class="operator" aria-hidden="true">∗</span>
+      <section class="entry" data-tone="system" aria-labelledby="system-title">
+        <header>
+          <h2 id="system-title">System</h2>
+          <div class="segments" role="group" aria-label="Enter the system as">
+            <button type="button" id="mode-formula" aria-pressed="true">Formula</button>
+            <button type="button" id="mode-roots" aria-pressed="false">Poles and zeros</button>
+          </div>
+        </header>
+        <div class="entry-row" id="formula-row"><span class="entry-label" id="system-label"></span><div class="entry-field" id="system-field"></div></div>
+        <div class="roots-rows" id="roots-rows" hidden>
+          <div class="entry-row"><span class="entry-label">Poles</span><div class="entry-field" id="poles-field"></div></div>
+          <div class="entry-row"><span class="entry-label">Zeros</span><div class="entry-field" id="zeros-field"></div></div>
+          <div class="entry-row"><span class="entry-label">Gain</span><div class="entry-field" id="gain-field"></div></div>
+        </div>
+        <ul class="notices" id="system-notices"></ul>
+      </section>
+      <span class="operator" aria-hidden="true">=</span>
+      <section class="entry" data-tone="output" aria-labelledby="output-title">
+        <header>
+          <h2 id="output-title">Output</h2>
+          <div class="segments" role="group" aria-label="Show the output as">
+            <button type="button" id="output-time" aria-pressed="true">Time</button>
+            <button type="button" id="output-transform" aria-pressed="false">Transform</button>
+          </div>
+        </header>
+        <div class="entry-row result"><span class="entry-label" id="output-label"></span><div class="formula" id="output-formula" tabindex="0" role="group" aria-label="Output formula"></div></div>
+        <ul class="notices" id="output-notices"></ul>
+      </section>
+    </div>
+
+    <div class="keypad" id="keypad"></div>
+    <div class="sliders" id="sliders" hidden></div>
+
+    <div class="plots" id="plots">
+      <section class="row" data-row="time" aria-labelledby="time-title">
+        <header class="row-bar">
+          <h2 id="time-title"><button type="button" class="fold" aria-expanded="true">Time</button></h2>
+          <div class="row-tools">
+            <label class="check" title="Show the parts of y(t) that come from the input and from the system"><input type="checkbox" id="show-parts"> Split output</label>
+            <div class="zoom" role="group" aria-label="Time range">
+              <button type="button" data-zoom="out" aria-label="Zoom out in time" title="Zoom out">−</button>
+              <button type="button" data-zoom="fit" title="Fit the time range">Fit</button>
+              <button type="button" data-zoom="in" aria-label="Zoom in on time" title="Zoom in">+</button>
+            </div>
+          </div>
+        </header>
+        <div class="cells">
+          <div class="cell" data-tone="input"></div><span class="operator" aria-hidden="true">∗</span>
+          <div class="cell" data-tone="system"></div><span class="operator" aria-hidden="true">=</span>
+          <div class="cell" data-tone="output"></div>
+        </div>
+      </section>
+      <section class="row" data-row="frequency" aria-labelledby="frequency-title">
+        <header class="row-bar">
+          <h2 id="frequency-title"><button type="button" class="fold" aria-expanded="true">Frequency</button></h2>
+          <div class="row-tools">
+            <div class="segments" role="group" aria-label="Quantity">
+              <button type="button" data-quantity="magnitude" aria-pressed="true">Magnitude</button>
+              <button type="button" data-quantity="phase" aria-pressed="false">Phase</button>
+            </div>
+            <div class="segments" role="group" aria-label="Frequency axis">
+              <button type="button" data-scale="log" aria-pressed="true">Log</button>
+              <button type="button" data-scale="linear" aria-pressed="false">Linear</button>
+            </div>
+            <div class="zoom" role="group" aria-label="Frequency range">
+              <button type="button" data-zoom="out" aria-label="Zoom out in frequency" title="Zoom out">−</button>
+              <button type="button" data-zoom="fit" title="Fit the frequency range">Fit</button>
+              <button type="button" data-zoom="in" aria-label="Zoom in on frequency" title="Zoom in">+</button>
+            </div>
+          </div>
+        </header>
+        <div class="cells">
+          <div class="cell" data-tone="input"></div><span class="operator" aria-hidden="true">×</span>
+          <div class="cell" data-tone="system"></div><span class="operator" aria-hidden="true">=</span>
+          <div class="cell" data-tone="output"></div>
+        </div>
+      </section>
+      <section class="row" data-row="plane" aria-labelledby="plane-title">
+        <header class="row-bar">
+          <h2 id="plane-title"><button type="button" class="fold" aria-expanded="true">s‑plane</button></h2>
+          <div class="row-tools">
+            <div class="add-roots" role="group" aria-label="Add to the system">
+              <button type="button" id="add-pole" aria-pressed="false" title="Click, then place it on the system map">Add pole ×</button>
+              <button type="button" id="add-zero" aria-pressed="false" title="Click, then place it on the system map">Add zero ○</button>
+            </div>
+            <label class="check" title="Draw a line from each pole and zero to the marked frequency"><input type="checkbox" id="show-vectors"> Vectors to jω</label>
+            <div class="segments" id="surface-views" role="group" aria-label="Viewing angle" hidden>
+              <button type="button" value="angle" aria-pressed="true">Angled</button>
+              <button type="button" value="along" aria-pressed="false">Side</button>
+            </div>
+            <label class="check" id="whole-label" hidden><input type="checkbox" id="whole-surface"> Whole surface</label>
+            <div class="segments" role="group" aria-label="System view">
+              <button type="button" data-plane="map" aria-pressed="true">Map</button>
+              <button type="button" data-plane="surface" aria-pressed="false">Surface</button>
+            </div>
+            <div class="zoom" role="group" aria-label="s‑plane range">
+              <button type="button" data-zoom="out" aria-label="Zoom out in the s‑plane" title="Zoom out">−</button>
+              <button type="button" data-zoom="fit" title="Fit the s‑plane range">Fit</button>
+              <button type="button" data-zoom="in" aria-label="Zoom in on the s‑plane" title="Zoom in">+</button>
+            </div>
+          </div>
+        </header>
+        <div class="cells">
+          <div class="cell" data-tone="input"></div><span class="operator" aria-hidden="true">×</span>
+          <div class="cell" data-tone="system"></div><span class="operator" aria-hidden="true">=</span>
+          <div class="cell" data-tone="output"></div>
+        </div>
+      </section>
+    </div>
+    <noscript><p class="no-script">Turn on JavaScript to use the calculator.</p></noscript>
+  </main>
+
+  <dialog id="help-dialog" aria-labelledby="help-title">
+    <form method="dialog"><h2 id="help-title">Help</h2><button type="submit" class="text-button">Close</button></form>
+    <div class="help-body">
+      <section>
+        <h3>Entries</h3>
+        <ul>
+          <li>Use t for time, s for Laplace or ω for Fourier.</li>
+          <li>Multiply by u(t) to switch a signal on at zero.</li>
+          <li>Leave u(t) out for a signal that lasts forever.</li>
+          <li>Use any other letter to get a slider.</li>
+          <li>Put a prefix right after a number. 4.7k is 4700 and 1u is one millionth.</li>
+          <li>Systems in s are causal.</li>
+        </ul>
+      </section>
+      <section>
+        <h3>Typing</h3>
+        <table>
+          <thead><tr><th scope="col">Type</th><th scope="col">Get</th></tr></thead>
+          <tbody>
+            <tr><td><kbd>/</kbd></td><td>Fraction. <kbd>→</kbd> leaves it</td></tr>
+            <tr><td><kbd>^</kbd></td><td>Exponent. <kbd>→</kbd> or <kbd>Space</kbd> leaves it</td></tr>
+            <tr><td><kbd>w</kbd></td><td>ω</td></tr>
+            <tr><td><kbd>delta(t)</kbd></td><td>Impulse δ(t)</td></tr>
+            <tr><td><kbd>rect(t)</kbd>, <kbd>tri(t)</kbd></td><td>Pulse with a width or half width of 1</td></tr>
+            <tr><td><kbd>square(t)</kbd>, <kbd>saw(t)</kbd>, <kbd>triangle(t)</kbd></td><td>Wave with a period of 2π</td></tr>
+            <tr><td><kbd>sqrt</kbd>, <kbd>pi</kbd>, <kbd>sinc</kbd></td><td>√, π, sin(t)/t</td></tr>
+            <tr><td><kbd>+-</kbd></td><td>± in a list of poles or zeros</td></tr>
+          </tbody>
+        </table>
+      </section>
+      <section>
+        <h3>Plots</h3>
+        <ul>
+          <li>Drag a pole or zero of the system. The formula follows.</li>
+          <li>Press Add pole or Add zero, then click the system map to place it.</li>
+          <li>Click a pole or zero, then press Remove or <kbd>Delete</kbd>.</li>
+          <li>Drag a time plot sideways to pan. Drag the surface to turn it.</li>
+          <li>Press <kbd>Ctrl</kbd> <kbd>Z</kbd> to undo and <kbd>Ctrl</kbd> <kbd>Y</kbd> to redo.</li>
+          <li>Point at a time plot to read all three signals at once.</li>
+          <li>Click a frequency plot to set the frequency that the s‑plane marks.</li>
+          <li>Hold <kbd>Ctrl</kbd> and scroll to zoom. Press Fit to see everything again.</li>
+          <li>Use the corner button to enlarge a plot. <kbd>Esc</kbd> closes it.</li>
+          <li>Use the arrow keys on a selected plot. Add <kbd>Shift</kbd> for larger steps.</li>
+          <li>Press <kbd>+</kbd> and <kbd>−</kbd> to zoom a selected plot.</li>
+          <li>Press <kbd>Page Up</kbd> or <kbd>Page Down</kbd> to pan a time or frequency plot.</li>
+        </ul>
+      </section>
+    </div>
+  </dialog>
+</body>
+</html>

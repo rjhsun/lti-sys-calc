@@ -1,0 +1,53 @@
+/* The field sits in a row that the page draws. MathLive takes most of its looks from these properties. */
+.entry-math { overflow: clip; transition: height 110ms ease-out; }
+.entry-math > math-field {
+  display: block; width: 100%; max-height: 11rem; margin: 0; padding: 0; overflow: hidden auto; scrollbar-width: thin;
+  border: 0; border-radius: 0; outline: none; background: none; color: var(--ink); font-size: 1.25rem;
+  --caret-color: var(--tone);
+  --selection-background-color: var(--tone-tint);
+  --selection-color: var(--ink);
+  --contains-highlight-background-color: transparent;
+  --contains-highlight-color: var(--tone-text);
+  --smart-fence-color: var(--muted);
+  --smart-fence-opacity: 0.65;
+}
+.entry-math > math-field:not(:focus-within) { --contains-highlight-color: var(--ink); }
+.entry-math > math-field::part(container) { align-items: center; min-height: 2.1rem; padding: 0.1rem 0; touch-action: pan-y; }
+.entry-math > math-field::part(content) { padding: 0.15rem 0.25rem; }
+.entry-math > math-field::part(menu-toggle), .entry-math > math-field::part(virtual-keyboard-toggle) { display: none; }
+
+/* Keypad. The groups stand in two rows, and scroll sideways where they do not fit. */
+.entry-keypad {
+  --key: 2.25rem;
+  min-width: 0; border: 1px solid var(--stroke); border-radius: 0.35rem; background: var(--inset);
+}
+.entry-strip {
+  --before: 0rem; --after: 0rem;
+  display: flex; gap: 0.75rem; padding: 0.35rem 0.4rem; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: thin;
+  mask-image: linear-gradient(to right, transparent, var(--ink) var(--before) calc(100% - var(--after)), transparent);
+}
+.entry-strip[data-more-before] { --before: 2rem; }
+.entry-strip[data-more-after] { --after: 2rem; }
+.entry-keys {
+  display: grid; grid-template-columns: repeat(var(--columns), minmax(var(--key), auto)); grid-auto-rows: var(--key);
+  gap: 0.25rem; flex: var(--columns) 0 auto;
+}
+.entry-keys button {
+  display: grid; place-items: center; min-width: 0; padding: 0 0.4rem; border: 1px solid var(--stroke); border-radius: 0.3rem;
+  background: var(--figure); color: var(--ink); font-size: 1rem; line-height: 1; white-space: nowrap; cursor: pointer;
+  touch-action: manipulation; user-select: none; -webkit-user-select: none;
+}
+.entry-keys button:hover { border-color: var(--axis); }
+.entry-keys button:active { background: var(--accent-tint); border-color: var(--accent); }
+.entry-keys button:focus-visible { outline-offset: 1px; }
+.entry-keys svg {
+  width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.entry-keys small { margin-left: 0.2rem; color: var(--muted); font-size: 0.75rem; }
+.entry-keys sup { font-size: 0.7rem; line-height: 0; }
+@media (pointer: coarse) {
+  .entry-keypad { --key: 2.75rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .entry-math { transition: none; }
+}

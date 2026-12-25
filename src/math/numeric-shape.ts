@@ -23,7 +23,18 @@ export function sharesOf(e: Extract<Expr, { kind: 'sampled' }>): FarShare[] {
   }));
 }
 
-export function leading(e: Expr): Lead {
+/** Keeps the answer for each expression. The functions below call each other, so that nesting would multiply the work. */
+function once<T>(find: (e: Expr) => T): (e: Expr) => T {
+  const known = new WeakMap<Expr, { found: T }>();
+  return (e) => {
+    let entry = known.get(e);
+    if (!entry) known.set(e, entry = { found: find(e) });
+    return entry.found;
+  };
+}
+
+export const leading: (e: Expr) => Lead = once(findLeading);
+function findLeading(e: Expr): Lead {
   const p = polyOf(e);
   if (p) return p.length ? { c: p[p.length - 1], p: p.length - 1 } : 'small';
   switch (e.kind) {
@@ -109,7 +120,8 @@ export function compare(a: Growth, b: Growth): number {
 const larger = (a: Growth, b: Growth) => compare(a, b) >= 0 ? a : b;
 
 /** Null when unknown, and 'zero' when nothing is left. */
-export function growth(e: Expr): Growth | 'zero' | null {
+export const growth: (e: Expr) => Growth | 'zero' | null = once(findGrowth);
+function findGrowth(e: Expr): Growth | 'zero' | null {
   const p = polyOf(e);
   if (p) return p.length ? { power: p.length - 1, rates: [] } : 'zero';
   switch (e.kind) {

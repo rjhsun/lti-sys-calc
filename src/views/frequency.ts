@@ -585,15 +585,15 @@ export function mountFrequencyPlot(host: HTMLElement, { name, tone, onCursor, on
     const place = numberText(omega, digitsFor(omega, nearStep));
     const number = quantity === 'phase' ? Number.isNaN(value) ? 'no phase' : plain(value, '°')
       : scale === 'log' ? plain(value, ' dB') : numberText(value);
-    // Where a curve passes too, say that the number belongs to the impulse.
-    const impulse = shown.view.at !== null && stemAt(cursor, scale, drawn) !== undefined;
-    const size = (impulse ? 'δ ' : '') + number;
+    // The spectrum holds 2π times the drawn size at an impulse, so the readout says so.
+    const impulse = stemAt(cursor, scale, drawn) !== undefined;
+    const size = !impulse ? number : quantity === 'phase' ? (shown.view.at ? 'δ ' : '') + number : number + ' · 2πδ';
     const v = toY(value);
     markup += path('plot-probe-line', segment(u, 0, u, area.height))
       + '<circle class="plot-grip" cx="' + u.toFixed(2) + '" cy="' + area.height + '" r="3.5"/>';
     if (v >= -4 && v <= area.height + 4 && isDrawn(cursor, u, scale, drawn)) markup += '<circle class="plot-dot plot-main" cx="' + u.toFixed(2) + '" cy="' + v.toFixed(2) + '" r="4"/>';
     frame.put('cursor', markup + frame.strip({ readout: { u, lead: 'ω = ' + place, value: size }, marks: drawn.marks }));
-    frame.announce(limits, omega, 'ω = ' + place + ' rad/s, ' + (impulse ? 'impulse ' : '') + number);
+    frame.announce(limits, omega, 'ω = ' + place + ' rad/s, ' + (!impulse ? '' : quantity === 'phase' ? 'impulse ' : 'impulse of 2π times ') + number);
   }
 
   const plot: Plot = {

@@ -21,13 +21,13 @@
   --key: 2.25rem;
   min-width: 0; border: 1px solid var(--stroke); border-radius: 0.35rem; background: var(--inset);
 }
-.entry-strip {
+.entry-strip { display: flex; gap: 0.75rem; padding: 0.35rem 0.4rem; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: thin; }
+.fade-edges {
   --before: 0rem; --after: 0rem;
-  display: flex; gap: 0.75rem; padding: 0.35rem 0.4rem; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: thin;
   mask-image: linear-gradient(to right, transparent, var(--ink) var(--before) calc(100% - var(--after)), transparent);
 }
-.entry-strip[data-more-before] { --before: 2rem; }
-.entry-strip[data-more-after] { --after: 2rem; }
+.fade-edges[data-more-before] { --before: 2rem; }
+.fade-edges[data-more-after] { --after: 2rem; }
 .entry-keys {
   display: grid; grid-template-columns: repeat(var(--columns), minmax(var(--key), auto)); grid-auto-rows: var(--key);
   gap: 0.25rem; flex: var(--columns) 0 auto;

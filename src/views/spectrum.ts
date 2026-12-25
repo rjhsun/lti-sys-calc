@@ -202,7 +202,7 @@ export function mountSpectra(hosts: readonly { host: HTMLElement; name: string; 
       const line = lines.find(({ omega }) => sameOmega(omega, probe));
       const value = line ? line.weight : view.at?.(probe) ?? { re: 0, im: 0 };
       const text = name + ' in 3D. ' + (Number.isFinite(magnitude(value))
-        ? (line ? 'Impulse ' : 'Real ') + (line ? 'with real ' : '') + numberText(value.re) + ' and imaginary ' + numberText(value.im) : 'Infinite')
+        ? (line ? 'Impulse ' : 'Real ') + (line ? 'of 2π times real ' : '') + numberText(value.re) + ' and imaginary ' + numberText(value.im) : 'Infinite')
         + ' at ω = ' + numberText(probe) + '.';
       if (text === spoken) return;
       spoken = text;

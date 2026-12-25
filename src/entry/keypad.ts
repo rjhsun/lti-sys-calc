@@ -166,14 +166,16 @@ function repeatWhileHeld(button: HTMLButtonElement, run: () => void): void {
   button.addEventListener('contextmenu', (event) => event.preventDefault());
 }
 
-/** Shows on which side more keys wait. */
-function fadeEdges(strip: HTMLElement): void {
+/** Shows on which side of a scrolling strip more waits. Call the result after the content changes. */
+export function fadeEdges(strip: HTMLElement): () => void {
+  strip.classList.add('fade-edges');
   const update = () => {
     strip.toggleAttribute('data-more-before', strip.scrollLeft > 2);
     strip.toggleAttribute('data-more-after', strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 2);
   };
   strip.addEventListener('scroll', update, { passive: true });
   new ResizeObserver(update).observe(strip);
+  return update;
 }
 
 /** Follows what the eye sees, because the keys stand in two rows. */

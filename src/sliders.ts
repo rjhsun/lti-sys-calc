@@ -2,6 +2,7 @@ import { convertLatexToMarkup } from 'mathlive';
 import { numberText } from './entry/format';
 import { parse } from './entry/parse';
 import type { Node } from './entry/parse';
+import type { Tone } from './model';
 import { usable } from './state';
 
 /** Rounds up to 1, 2 or 5 times a power of ten. */
@@ -43,7 +44,10 @@ interface Row {
 
 const steps = 1000;
 
-export function mountSliders(host: HTMLElement, onChange: (name: string, value: number, done: boolean) => void) {
+/** Each slider stands under the entry that uses its letter. */
+type Hosts = Record<Exclude<Tone, 'output'>, HTMLElement>;
+
+export function mountSliders(hosts: Hosts, onChange: (name: string, value: number, done: boolean) => void) {
   const rows = new Map<string, Row>();
 
   /** Keeps the range unless the value leaves it, so the thumb does not jump. A typed value can also ask for a finer range. */
@@ -103,24 +107,28 @@ export function mountSliders(host: HTMLElement, onChange: (name: string, value: 
   }
 
   return {
-    update(names: readonly string[], values: Readonly<Record<string, number>>, refit = false) {
+    update(names: Readonly<Record<keyof Hosts, readonly string[]>>, values: Readonly<Record<string, number>>, refit = false) {
+      const all = [...names.input, ...names.system];
       for (const [name, row] of rows) {
-        if (names.includes(name)) continue;
+        if (all.includes(name)) continue;
         row.element.remove();
         rows.delete(name);
       }
-      names.forEach((name, i) => {
-        const value = values[name] ?? 1;
-        let row = rows.get(name);
-        if (!row) {
-          row = create(name, value);
-          rows.set(name, row);
-        }
-        fitRange(row, value, refit);
-        if (host.children[i] !== row.element) host.insertBefore(row.element, host.children[i] ?? null);
-        show(name, row, value);
-      });
-      host.hidden = names.length === 0;
+      for (const side of ['input', 'system'] as const) {
+        const host = hosts[side];
+        names[side].forEach((name, i) => {
+          const value = values[name] ?? 1;
+          let row = rows.get(name);
+          if (!row) {
+            row = create(name, value);
+            rows.set(name, row);
+          }
+          fitRange(row, value, refit);
+          if (host.children[i] !== row.element) host.insertBefore(row.element, host.children[i] ?? null);
+          show(name, row, value);
+        });
+        host.hidden = names[side].length === 0;
+      }
     },
   };
 }

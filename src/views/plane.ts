@@ -599,10 +599,13 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
 
   // Focus is set by hand, because the marks are found by distance and not by their own shapes.
   svg.addEventListener('mousedown', (event) => event.preventDefault());
+  /** Close enough to a root to mean it. Farther out a finger can also be scrolling past. */
+  const squarely = 14;
+  const lands = (on: Press['on'], point: Point) => on.kind === 'probe' || (on.kind === 'root' && apart(placeOf(on.mark.at), point) <= squarely);
   svg.addEventListener('touchstart', (event) => {
-    const on = grabbed(pointOf(event.touches[0]), true);
+    const point = pointOf(event.touches[0]);
     // Let the page scroll unless the finger lands on something that moves.
-    if (event.touches.length > 1 || state?.adding || on.kind !== 'empty') event.preventDefault();
+    if (event.touches.length > 1 || state?.adding || lands(grabbed(point, true), point)) event.preventDefault();
   }, { passive: false });
 
   svg.addEventListener('pointerdown', (event) => {
@@ -659,6 +662,8 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
       if (apart(point, press.start) < (press.touch ? 6 : 3)) return;
       press.moved = true;
       clearTimeout(press.timer);
+      const [across, along] = [Math.abs(point.x - press.start.x), Math.abs(point.y - press.start.y)];
+      if (event.pointerType === 'touch' && along > across && !state.adding && !lands(press.on, press.start)) press.on = { kind: 'empty' };
       if (press.on.kind === 'root') take(press.on.mark, 'pointer');
     }
     const target = { x: point.x + press.offset.x, y: point.y + press.offset.y };
@@ -708,7 +713,11 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
     touches.delete(event.pointerId);
     pinch = null;
     ghost = null;
-    if (press?.id === event.pointerId) endPress();
+    // The browser took the finger for a scroll, so nothing was meant to move.
+    if (press?.id === event.pointerId) {
+      letGo(hold?.start);
+      endPress();
+    }
     redraw();
   });
   // The browser can take the pointer away, for instance when the map is hidden.

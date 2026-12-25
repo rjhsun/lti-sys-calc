@@ -5,6 +5,7 @@
 import { MathfieldElement } from 'mathlive';
 import 'mathlive/fonts.css';
 import { isPrefix } from './parse';
+import { spokenText } from './spoken';
 
 export interface FieldOptions {
   label: string;
@@ -96,6 +97,10 @@ const isComplete = (row: Row, at: number) => at > 0 && !isOperator(row[at - 1])
 const isWrapped = (row: Row) => row.length === 1 && row[0].kind === 'fence' && row[0].mark === '(' && !row[0].open && row[0].body.length > 0;
 /** Drops parentheses around the whole row. */
 const unwrap = (row: Row): Row => isWrapped(row) && row[0].kind === 'fence' ? row[0].body : row;
+/** How far fractions, parentheses, roots and exponents stand inside each other. */
+const depthOf = (row: Row): number => row.reduce((most, item) => Math.max(most, ...slotsOf(item).map((slot) => 1 + depthOf(slot.row))), 0);
+/** Every level doubles the time that typesetting takes. No formula that fits on the page comes near this. */
+const deepest = 10;
 const mentions = (row: Row, ...latex: string[]): boolean => row.some((item) =>
   isSymbol(item, ...latex) || slotsOf(item).some((slot) => mentions(slot.row, ...latex)));
 /** e^(−2s) and e^(−jω) are delays, and a delay usually stands over a whole fraction. */
@@ -111,6 +116,7 @@ const drawnByLatex = new Set(['cos', 'sin', 'cosh', 'sinh', 'exp']);
 const functionNames = ['cos', 'sin', 'cosh', 'sinh', 'exp', 'sinc', 'rect', 'tri', 'square', 'saw', 'triangle', 'tan', 'tanh', 'log', 'ln'];
 const greekNames = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta', 'kappa', 'lambda', 'mu', 'nu', 'xi', 'pi',
   'rho', 'sigma', 'tau', 'phi', 'chi', 'psi', 'omega', 'Gamma', 'Delta', 'Theta', 'Lambda', 'Sigma', 'Phi', 'Psi', 'Omega'];
+const isGreek = (command: string) => command.startsWith('\\') && [...greekNames, 'varepsilon', 'varphi'].includes(command.slice(1));
 /** Other names for the unit step. */
 const stepNames = ['step', 'heaviside'];
 const words = new Set([...functionNames, ...greekNames, ...stepNames, 'sqrt', 'abs']);
@@ -256,7 +262,7 @@ class LatexReader {
   }
 
   private name(row: Row, name: string) {
-    if (/^([a-zA-Z]|\\[a-zA-Z]+)$/.test(name)) row.push(symbol(name));
+    if (/^[a-zA-Z]$/.test(name) || isGreek(name)) row.push(symbol(name));
     else if (greekNames.includes(name)) row.push(symbol('\\' + name));
     else if (/^[\d.]+$/.test(name)) row.push(...symbols(name));
     else if (stepNames.includes(name) || (name === 'Meg' && isDigit(row.at(-1)))) row.push(wordItem(name));
@@ -277,7 +283,8 @@ class LatexReader {
     else if (token === '\\times') row.push(symbol(isDigit(row.at(-1)) && this.tokens.slice(this.at, this.at + 3).join('') === '10^' ? token : '\\cdot'));
     else if (token === '^' || token === '_') {
       const content = this.group();
-      if (!attach(row, row.length, token === '^' ? 'sup' : 'sub', content)) row.push(...content);
+      if (token === '^' && isSymbol(content[0], '\\circ')) this.degrees(row);
+      else if (!attach(row, row.length, token === '^' ? 'sup' : 'sub', content)) row.push(...content);
     } else if (token === '{') {
       this.at -= 1;
       const content = this.group();
@@ -323,10 +330,20 @@ class LatexReader {
       const name = token.slice(1);
       if (token === '\\pm' || token === '\\infty') row.push(symbol(token));
       else if (functionNames.includes(name)) row.push({ kind: 'function', name });
-      else if (greekNames.includes(name) || name === 'varepsilon' || name === 'varphi') row.push(symbol(token));
+      else if (isGreek(token) || token === '\\circ') row.push(symbol(token));
       // An unknown command stays visible as a word, and the parser then says so.
       else row.push({ kind: 'function', name });
     } else if (token === '<' || token === '>') row.push({ kind: 'function', name: token === '<' ? 'less' : 'greater' });
+    // Without a word for it, δ′ would pass for δ.
+    else if (token === '\'') row.push({ kind: 'function', name: 'prime' });
+  }
+
+  /** Turns 45° into 45π/180, because angles here are in radians. */
+  private degrees(row: Row) {
+    let from = row.length;
+    while (from > 0 && isDigit(row[from - 1])) from -= 1;
+    const digits = row.splice(from);
+    if (digits.length) row.push({ kind: 'fraction', top: [...digits, symbol('\\pi')], bottom: symbols('180') });
   }
 
   private root(row: Row) {
@@ -470,6 +487,24 @@ const leadingWord = (letters: string): string | null => {
 
 const readAny = (text: string, list: boolean): Row =>
   /\\[a-zA-Z{}|]|[{}]/.test(text) ? new LatexReader(text).row() : new TextReader(text, list).row();
+
+/** More than this does not fit into a link either. */
+const longestPaste = 2000;
+/** Drops what stands around a copied formula, which is dollar signs, brackets for displayed math and a name such as H(s) =. */
+const bare = (text: string) => text.trim()
+  .replace(/^(\$\$?|\\\[|\\\()([^]*?)(\$\$?|\\\]|\\\))[.,]?$/, '$2')
+  .replace(/^\s*[a-zA-Z]\s*(\\left\s*)?\((\s|j|\\omega|[a-zA-Zω])+(\\right\s*)?\)\s*&?=/, '');
+/** A formula that nests too far counts as empty. */
+function readLatex(latex: string): Row {
+  const row = new LatexReader(latex).row();
+  return depthOf(row) > deepest ? [] : row;
+}
+/** What a field makes of an entry from elsewhere. Only this may reach the calculator, so that the page shows what it solves. */
+export function cleanLatex(latex: string): string {
+  const line = new Line(false);
+  line.load(readLatex(latex));
+  return write(line.root);
+}
 
 // Offsets. MathLive counts one place before the first item of a row, then the insides of an item before the item itself.
 
@@ -1094,6 +1129,13 @@ export function mountField(host: HTMLElement, options: FieldOptions): Field {
     mf.position = agrees ? line.offset : mf.lastOffset;
     showing = false;
     if (mf.hasFocus()) mf.executeCommand('scrollIntoView');
+    clearTimeout(describeLater);
+    describeLater = window.setTimeout(describe, 200);
+  }
+  let describeLater = 0;
+  /** A screen reader finds no text in the box where MathLive listens for keys. */
+  function describe() {
+    sink()?.setAttribute('aria-description', spokenText(write(line.root)) || 'Empty');
   }
   function readCaret() {
     const [from, to] = mf.selection.ranges[0];
@@ -1120,6 +1162,7 @@ export function mountField(host: HTMLElement, options: FieldOptions): Field {
     readCaret();
     const before = now();
     change();
+    if (depthOf(line.root) > deepest) line.load(new LatexReader(before.latex).row(), before.offset);
     if (write(line.root, true) !== before.latex) {
       const time = performance.now();
       if (!kind || kind !== lastKind || time - lastTime > typingPause) {
@@ -1242,7 +1285,7 @@ export function mountField(host: HTMLElement, options: FieldOptions): Field {
   // Clipboard
 
   function paste(text: string) {
-    const items = readAny(text, options.list ?? false);
+    const items = text.length > longestPaste ? [] : readAny(bare(text), options.list ?? false);
     if (items.length) edit(() => line.insert(items));
   }
   function onCopy(event: ClipboardEvent) {
@@ -1288,8 +1331,7 @@ export function mountField(host: HTMLElement, options: FieldOptions): Field {
     input.setAttribute('inputmode', 'text');
     input.setAttribute('enterkeyhint', 'done');
     input.addEventListener('focus', () => {
-      // A screen reader finds no text in the box where MathLive listens for keys.
-      input.setAttribute('aria-description', mf.getValue('spoken-text').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
+      describe();
       options.onFocus?.();
     });
     mf.menuItems = [];
@@ -1344,7 +1386,13 @@ export function mountField(host: HTMLElement, options: FieldOptions): Field {
   mf.addEventListener('focusout', () => { lastKind = ''; settle(true); });
   mf.addEventListener('mount', connect);
 
-  line.load(new LatexReader(options.value).row());
+  host.addEventListener('click', (event) => {
+    if (event.target !== host && event.target !== frame) return;
+    focusNow();
+    mf.position = mf.lastOffset;
+  });
+
+  line.load(readLatex(options.value));
   sent = write(line.root);
   frame.append(mf);
   host.append(frame);
@@ -1359,7 +1407,7 @@ export function mountField(host: HTMLElement, options: FieldOptions): Field {
       future = [];
       lastKind = '';
       const next = new Line(options.list ?? false);
-      next.load(new LatexReader(latex).row());
+      next.load(readLatex(latex));
       if (write(next.root) === write(line.root)) return;
       line.load(next.root);
       sent = write(line.root);

@@ -20,6 +20,8 @@
     </h1>
     <div class="bar-actions">
       <label class="menu"><span class="screen-reader">Examples</span><select id="examples"><option value="">Examples</option></select></label>
+      <button type="button" class="text-button" id="fit-all" aria-label="Fit all" title="Fit all plots"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg><span>Fit all</span></button>
+      <button type="button" class="text-button" id="keypad-toggle" aria-pressed="false" aria-controls="keypad"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM7 10h.1M12 10h.1M17 10h.1M8 14h8"/></svg><span>Keypad</span></button>
       <button type="button" class="text-button" id="share">Copy link</button>
       <button type="button" class="text-button" id="help">Help</button>
       <button type="button" class="icon-button" id="undo" aria-label="Undo" title="Undo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4.500 11.500 9 16M5 11.500h9.500a4.500 4.500 0 0 1 0 9H12"/></svg></button>
@@ -40,9 +42,11 @@
             <button type="button" id="input-time" aria-pressed="true">Time</button>
             <button type="button" id="input-transform" aria-pressed="false">Transform</button>
           </div>
+          <button type="button" class="copy" id="copy-input" aria-label="Copy the input as LaTeX" title="Copy the input as LaTeX"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h10v11H9zM15 9V4H5v11h4"/></svg><span>LaTeX</span></button>
         </header>
         <div class="entry-row"><span class="entry-label" id="input-label"></span><div class="entry-field" id="input-field"></div></div>
         <ul class="notices" id="input-notices"></ul>
+        <div class="sliders" id="input-sliders" hidden></div>
       </section>
       <span class="operator" aria-hidden="true">→</span>
       <section class="entry" data-tone="system" aria-labelledby="system-title">
@@ -52,6 +56,7 @@
             <button type="button" id="mode-formula" aria-pressed="true">Formula</button>
             <button type="button" id="mode-roots" aria-pressed="false">Poles and zeros</button>
           </div>
+          <button type="button" class="copy" id="copy-system" aria-label="Copy the system as LaTeX" title="Copy the system as LaTeX"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h10v11H9zM15 9V4H5v11h4"/></svg><span>LaTeX</span></button>
         </header>
         <div class="entry-row" id="formula-row"><span class="entry-label" id="system-label"></span><div class="entry-field" id="system-field"></div></div>
         <div class="roots-rows" id="roots-rows" hidden>
@@ -60,6 +65,7 @@
           <div class="entry-row"><span class="entry-label">Gain</span><div class="entry-field" id="gain-field"></div></div>
         </div>
         <ul class="notices" id="system-notices"></ul>
+        <div class="sliders" id="system-sliders" hidden></div>
       </section>
       <span class="operator" aria-hidden="true">→</span>
       <section class="entry" data-tone="output" aria-labelledby="output-title">
@@ -69,14 +75,14 @@
             <button type="button" id="output-time" aria-pressed="true">Time</button>
             <button type="button" id="output-transform" aria-pressed="false">Transform</button>
           </div>
+          <button type="button" class="copy" id="copy-output" aria-label="Copy the output as LaTeX" title="Copy the output as LaTeX"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h10v11H9zM15 9V4H5v11h4"/></svg><span>LaTeX</span></button>
         </header>
-        <div class="entry-row result"><span class="entry-label" id="output-label"></span><div class="formula" id="output-formula" tabindex="0" role="group" aria-label="Output formula"></div></div>
+        <div class="entry-row result"><span class="entry-label" id="output-label"></span><div class="formula" id="output-formula" tabindex="0"></div></div>
         <ul class="notices" id="output-notices"></ul>
       </section>
     </div>
 
     <div class="keypad" id="keypad"></div>
-    <div class="sliders" id="sliders" hidden></div>
 
     <div class="plots" id="plots">
       <section class="row" data-row="time" aria-labelledby="time-title">
@@ -127,29 +133,6 @@
           <h2 id="plane-title"><button type="button" class="fold" aria-expanded="true">s‑plane</button></h2>
           <div class="row-tools">
             <label class="check" title="Draw a line from each pole and zero to the marked frequency"><input type="checkbox" id="show-vectors"> Vectors to jω</label>
-            <div class="view-choice"><span aria-hidden="true">Input, output</span>
-              <div class="segments" role="group" aria-label="Input and output view">
-                <button type="button" data-signals="map" aria-pressed="true" title="Poles and zeros in the s‑plane">Map</button>
-                <button type="button" data-signals="spectrum" aria-pressed="false" title="Complex spectrum along jω in 3D">Spectrum</button>
-              </div>
-              <div class="segments" id="spectrum-views" role="group" aria-label="Viewing angle of the spectra" hidden>
-                <button type="button" value="angle" aria-pressed="true">Angled</button>
-                <button type="button" value="real" aria-pressed="false" title="Look along Im">Real</button>
-                <button type="button" value="imaginary" aria-pressed="false" title="Look along Re">Imaginary</button>
-                <button type="button" value="end" aria-pressed="false" title="Look along ω">End</button>
-              </div>
-            </div>
-            <div class="view-choice"><span aria-hidden="true">System</span>
-              <div class="segments" role="group" aria-label="System view">
-                <button type="button" data-plane="map" aria-pressed="true">Map</button>
-                <button type="button" data-plane="surface" aria-pressed="false">Surface</button>
-              </div>
-              <div class="segments" id="surface-views" role="group" aria-label="Viewing angle of the surface" hidden>
-                <button type="button" value="angle" aria-pressed="true">Angled</button>
-                <button type="button" value="along" aria-pressed="false">Side</button>
-              </div>
-              <label class="check" id="whole-label" hidden><input type="checkbox" id="whole-surface"> Whole surface</label>
-            </div>
             <div class="zoom" role="group" aria-label="s‑plane range">
               <button type="button" data-zoom="out" aria-label="Zoom out in the s‑plane" title="Zoom out">−</button>
               <button type="button" data-zoom="fit" title="Fit the s‑plane range">Fit</button>
@@ -164,14 +147,6 @@
         </div>
       </section>
     </div>
-    <div class="toolbar" role="group" aria-label="Tools">
-      <button type="button" id="move-tool" aria-pressed="true" title="Drag poles, zeros and plots"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 4 12 8-6 1.500L9 19z"/></svg>Move</button>
-      <button type="button" id="add-pole" aria-pressed="false" aria-label="Add pole" title="Click, then place it on the system map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>Pole</button>
-      <button type="button" id="add-zero" aria-pressed="false" aria-label="Add zero" title="Click, then place it on the system map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5a7 7 0 1 0 .1 0"/></svg>Zero</button>
-      <span class="toolbar-line"></span>
-      <button type="button" id="keypad-toggle" aria-pressed="false" aria-controls="keypad"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM7 10h.1M12 10h.1M17 10h.1M8 14h8"/></svg>Keypad</button>
-      <button type="button" id="fit-all" title="Fit all plots"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>Fit all</button>
-    </div>
     <noscript><p class="no-script">Turn on JavaScript to use the calculator.</p></noscript>
   </main>
 
@@ -184,6 +159,7 @@
           <li>Use t for time, s for Laplace or ω for Fourier.</li>
           <li>Press Time or Transform beside Input to convert the entry.</li>
           <li>Converting turns sliders into numbers. Switch back to restore them.</li>
+          <li>Press LaTeX beside a title to copy its formula. Paste LaTeX into any field.</li>
           <li>Multiply by u(t) to switch a signal on at zero.</li>
           <li>Leave u(t) out for a signal that lasts forever.</li>
           <li>Use any other letter to get a slider.</li>
@@ -212,13 +188,14 @@
         <ul>
           <li>Drag a pole or zero of the system. The formula follows.</li>
           <li>Look for hatching where H(s) converges. A system is stable when it covers the jω axis.</li>
-          <li>Press Pole or Zero, then click the system map to place it.</li>
+          <li>Press Pole or Zero above the H(s) map, then click the map to place it.</li>
           <li>Click a pole or zero, then press Remove or <kbd>Delete</kbd>.</li>
           <li>Drag a time plot sideways to pan. Drag the surface or a 3D spectrum to turn it.</li>
-          <li>Press Spectrum to see the input and the output along jω in 3D.</li>
+          <li>Choose Spectrum above X(s) or Y(s) to see both signals along jω in 3D.</li>
           <li>Press <kbd>Ctrl</kbd> <kbd>Z</kbd> to undo and <kbd>Ctrl</kbd> <kbd>Y</kbd> to redo.</li>
           <li>Point at a time plot to read all three signals at once.</li>
           <li>Click a frequency plot to set the frequency that the s‑plane marks.</li>
+          <li>Read an impulse in a frequency plot as its size times 2πδ.</li>
           <li>Hold <kbd>Ctrl</kbd> and scroll to zoom. Press Fit all to see everything again.</li>
           <li>Use the corner button to enlarge a plot. <kbd>Esc</kbd> closes it.</li>
           <li>Use the arrow keys on a selected plot. Add <kbd>Shift</kbd> for larger steps.</li>

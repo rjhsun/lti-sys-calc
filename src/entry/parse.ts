@@ -33,6 +33,8 @@ const greek = new Set(['alpha', 'beta', 'gamma', 'epsilon', 'varepsilon', 'zeta'
   .map((name) => '\\' + name));
 const ignored = new Set(['\\left', '\\right', '\\,', '\\ ', '\\!', '\\;', '\\:', '\\quad', '\\displaystyle', '\\mleft', '\\mright']);
 
+const upright = /^\\(operatorname|mathrm|text|mathit)$/;
+
 function tokenize(latex: string): string[] {
   const tokens = latex.match(/\\[a-zA-Z]+|\\.|[^\s]/g) ?? [];
   const result: string[] = [];
@@ -45,7 +47,7 @@ function tokenize(latex: string): string[] {
       continue;
     }
     if (ignored.has(token)) continue;
-    if (/^\\(operatorname|mathrm|text|mathit)$/.test(token)) {
+    if (upright.test(token)) {
       // Unwrap names such as \operatorname{\mathrm{rect}} into one token.
       let depth = 0;
       let name = '';
@@ -53,6 +55,7 @@ function tokenize(latex: string): string[] {
         if (tokens[i] === '{') depth += 1;
         else if (tokens[i] === '}') depth -= 1;
         else if (!tokens[i].startsWith('\\') || greek.has(tokens[i])) name += tokens[i];
+        else if (!ignored.has(tokens[i]) && !upright.test(tokens[i])) throw new EntryError('A name holds only letters.');
         if (depth === 0) break;
       }
       if (name) result.push(name);

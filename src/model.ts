@@ -79,7 +79,7 @@ export interface Notice {
   level: 'good' | 'caution' | 'stop';
   text: string;
   /** Offers to multiply the entry by u(t). */
-  fix?: 'switch-on';
+  fix?: 'switch-on' | 'start-over';
 }
 
 export type Domain = 'time' | 's' | 'omega';

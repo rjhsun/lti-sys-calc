@@ -722,7 +722,8 @@ function outputNotices(x: Analysis, h: Analysis, { signal: y, met }: Through): N
   if (timeView(y, false).complex) notices.push(caution('y(t) is complex.'));
   if (!growing.length) {
     const constant = final.find(({ a }) => isZero(a));
-    const waves = distinct(final.filter(({ a }) => damping(a) === 0 && a.im > 0).map(({ a }) => a)).map(({ im }) => im).sort((a, b) => a - b);
+    // A complex signal can turn one way only, so count both signs.
+    const waves = distinct(final.filter(({ a }) => damping(a) === 0 && a.im !== 0).map(({ a }) => ({ re: 0, im: Math.abs(a.im) }))).map(({ im }) => im).sort((a, b) => a - b);
     const oscillates = waves.length > 2 ? 'keeps oscillating' : 'keeps oscillating at ' + frequenciesText(waves);
     const rest = constant ? rootText(constant.c) : '0';
     const last = exact.switched[exact.switched.length - 1];

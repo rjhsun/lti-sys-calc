@@ -163,7 +163,7 @@ function runawayMarkup(samples: Samples, away: NonNullable<ReturnType<typeof run
   const exit = order.find((i) => outside(i));
   if (exit === undefined) return '';
   const right = away.end === 'right';
-  return text(samples.u[exit] + (right ? -8 : 8), outside(exit) > 0 ? 11 : height - 4, 'grows to ' + numberText(away.peak, 2), 'plot-note', right ? 'end' : 'start');
+  return text(samples.u[exit] + (right ? -8 : 8), outside(exit) > 0 ? 11 : height - 4, 'reaches ' + numberText(away.peak, 2), 'plot-note', right ? 'end' : 'start');
 }
 
 export function mountTimePlot(host: HTMLElement, { name, tone, onCursor, onWindow }: TimeOptions): { update(state: TimeState): void } {

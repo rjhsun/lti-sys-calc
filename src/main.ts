@@ -6,11 +6,12 @@ import './views/plane.css';
 import './style.css';
 import { convertLatexToMarkup } from 'mathlive';
 import { convertInput } from './entry/convert';
-import { mountField } from './entry/field';
+import { cleanLatex, mountField } from './entry/field';
 import type { Field } from './entry/field';
 import { entryLatex, entryNumber, entryRoots, timeFormulaLatex, transformLatex } from './entry/format';
-import { mountKeypad } from './entry/keypad';
+import { fadeEdges, mountKeypad } from './entry/keypad';
 import { EntryError, parse, parseList } from './entry/parse';
+import { spokenText } from './entry/spoken';
 import { magnitude, subtract } from './math/complex';
 import type { Complex } from './math/complex';
 import { domainOf } from './math/exact';
@@ -25,8 +26,10 @@ import { mountFrequencyPlot } from './views/frequency';
 import { mountPlane } from './views/plane';
 import { mountSpectra } from './views/spectrum';
 import { mountSurface } from './views/surface';
+import type { SurfaceView } from './views/surface';
 import type { SpectrumAngle } from './views/spectrum-trace';
 import { mountTimePlot } from './views/time';
+import { mountViewTools } from './views/view-tools';
 
 const byId = <T extends HTMLElement>(id: string): T => {
   const found = document.getElementById(id);
@@ -38,6 +41,7 @@ const symbols: Record<Tone, { time: string; transform: string }> = {
   input: { time: 'x', transform: 'X' }, system: { time: 'h', transform: 'H' }, output: { time: 'y', transform: 'Y' },
 };
 
+const entryKeys = ['input', 'system', 'poles', 'zeros', 'gain'] as const;
 let state: State = fromLink() ?? structuredClone(starting);
 let solution: Solution;
 /** What the plots show, which is an older solution while an entry is half typed. */
@@ -61,15 +65,11 @@ let outputAs: 'time' | 'transform' = 'time';
 
 // Entries
 
+/** Takes only what the fields can show, so that no link calculates one thing and shows another. */
 function fromLink(): State | null {
   const next = fromHash(location.hash);
-  try {
-    // An entry that cannot be typeset would stop the page.
-    if (next) for (const latex of [next.input, next.system, next.poles, next.zeros, next.gain]) convertLatexToMarkup(latex);
-    return next;
-  } catch {
-    return null;
-  }
+  if (next) for (const key of entryKeys) next[key] = cleanLatex(next[key]);
+  return next;
 }
 function read(latex: string): Entry {
   try {
@@ -145,8 +145,12 @@ let typedAt = -Infinity;
 const pause = 600;
 const typing = () => performance.now() - typedAt < pause;
 let settleLater = 0;
+/** A mouse or a trackpad. Without one, fingers do the typing. */
+const precise = matchMedia('(pointer: fine)');
 function finishEntry() {
   delete byId('app').dataset.editing;
+  // On a phone this also puts the system keyboard away. The next tap brings both back.
+  if (!precise.matches && document.activeElement instanceof HTMLElement) document.activeElement.blur();
   settle();
 }
 function settle() {
@@ -165,15 +169,16 @@ const fields = {
 active = fields.system;
 mountKeypad(byId('keypad'), () => active);
 
-const sliders = mountSliders(byId('sliders'), (name, value, done) => {
+const sliders = mountSliders({ input: byId('input-sliders'), system: byId('system-sliders') }, (name, value, done) => {
   finishTyping();
   state.values[name] = value;
+  showLive(done);
   changed(done);
 });
 
 /** Writes the state into the page after a drag, an example, undo or a link. */
 function showEntries() {
-  for (const key of ['input', 'system', 'poles', 'zeros', 'gain'] as const) {
+  for (const key of entryKeys) {
     if (fields[key].value !== state[key]) fields[key].setValue(state[key]);
   }
   byId('formula-row').hidden = state.mode === 'roots';
@@ -274,6 +279,7 @@ for (const row of ['time', 'frequency', 'plane'] as const) {
 const cell = (row: string, tone: Tone) => cells.get(row + '-' + tone)!;
 
 function setEnlarged(box: HTMLElement | null) {
+  if (box && box !== cell('plane', 'system').box) setAdding(null);
   const before = plots.querySelector<HTMLElement>('.cell.enlarged');
   for (const each of [before, box]) {
     const button = each?.querySelector<HTMLButtonElement>('.enlarge');
@@ -335,32 +341,80 @@ function layers(tone: Tone) {
 }
 const planeLayers = { input: layers('input'), system: layers('system'), output: layers('output') };
 const { map: mapHost, other: surfaceHost } = planeLayers.system;
-const surfaceViews = byId('surface-views');
+const systemTools = mountViewTools<SurfaceView>(cell('plane', 'system').box, {
+  label: 'System view', mapTitle: 'Poles and zeros in the s‑plane', space: { name: 'Surface', title: 'Size of H(s) over the s‑plane in 3D' },
+  angles: [{ value: 'angle', name: 'Angled' }, { value: 'along', name: 'Side' }],
+  onView: showSurface,
+  onAngle(angle) { surface.setView(angle); },
+});
+let surfaceAngle: SurfaceView | null = 'angle';
 const surface = mountSurface(surfaceHost, {
   onProbe: setProbe,
   onView(view) {
-    for (const button of surfaceViews.children) button.setAttribute('aria-pressed', String((button as HTMLButtonElement).value === view));
+    surfaceAngle = view;
+    systemTools.show(planeMode === 'surface', view);
   },
 });
-surfaceViews.addEventListener('click', (event) => {
-  const button = (event.target as Element).closest('button');
-  if (button) surface.setView(button.value as 'angle' | 'along');
-});
+function showSurface(on: boolean) {
+  planeMode = on ? 'surface' : 'map';
+  mapHost.hidden = on;
+  surfaceHost.hidden = !on;
+  addTools.hidden = on;
+  wholeLabel.hidden = !on;
+  systemTools.show(on, surfaceAngle);
+  if (on) setAdding(null);
+  schedule();
+}
+// Pole and Zero work on the system map alone, so they stand on it.
+const addTools = document.createElement('div');
+addTools.className = 'add-tools';
+addTools.innerHTML = ([['pole', 'Pole', 'M6 6l12 12M18 6 6 18'], ['zero', 'Zero', 'M12 5a7 7 0 1 0 .1 0']] as const).map(([kind, word, path]) =>
+  '<button type="button" id="add-' + kind + '" aria-pressed="false" aria-label="Add ' + kind + '" title="Add a ' + kind + '. Click, then place it on the map.">'
+  + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg><span>' + word + '</span></button>').join('');
+const wholeLabel = document.createElement('label');
+wholeLabel.className = 'check whole-surface';
+wholeLabel.hidden = true;
+wholeLabel.innerHTML = '<input type="checkbox" id="whole-surface"> Whole surface';
+cell('plane', 'system').box.append(addTools, wholeLabel);
 
 const signals = ['input', 'output'] as const;
-const spectrumViews = byId('spectrum-views');
+let spectrumAngle: SpectrumAngle | null = 'angle';
+const signalTools = signals.map((tone) => mountViewTools<SpectrumAngle>(cell('plane', tone).box, {
+  label: 'Input and output view', mapTitle: 'Poles and zeros in the s‑plane', space: { name: 'Spectrum', title: 'Complex spectrum along jω in 3D' },
+  angles: [
+    { value: 'angle', name: 'Angled' }, { value: 'real', name: 'Real', title: 'Look along Im' },
+    { value: 'imaginary', name: 'Imaginary', title: 'Look along Re' }, { value: 'end', name: 'End', title: 'Look along ω' },
+  ],
+  onView: showSpectra,
+  onAngle(angle) { spectra.setAngle(angle); },
+}));
+const showSignalTools = () => { for (const tools of signalTools) tools.show(signalMode === 'spectrum', spectrumAngle); };
 const spectra = mountSpectra(signals.map((tone) => ({ host: planeLayers[tone].other, name: symbols[tone].transform + '(jω)', tone })), {
   onProbe: setProbe,
   onLimit: setPlaneLimit,
   onFit() { planeLimit = null; schedule(); },
   onAngle(angle) {
-    for (const button of spectrumViews.children) button.setAttribute('aria-pressed', String((button as HTMLButtonElement).value === angle));
+    spectrumAngle = angle;
+    showSignalTools();
   },
 });
-spectrumViews.addEventListener('click', (event) => {
-  const button = (event.target as Element).closest('button');
-  if (button) spectra.setAngle(button.value as SpectrumAngle);
-});
+/** The input and the output always change together, so that they can be compared. */
+function showSpectra(inSpace: boolean) {
+  signalMode = inSpace ? 'spectrum' : 'map';
+  for (const tone of signals) {
+    planeLayers[tone].map.hidden = inSpace;
+    planeLayers[tone].other.hidden = !inSpace;
+    const { box } = cell('plane', tone);
+    const { transform } = symbols[tone];
+    box.querySelector('.cell-name')!.innerHTML = convertLatexToMarkup(transform + (inSpace ? '(j\\omega)' : '(s)'));
+    const enlarge = box.querySelector('.enlarge')!;
+    const word = box.classList.contains('enlarged') ? 'Shrink ' : 'Enlarge ';
+    enlarge.setAttribute('aria-label', word + transform + (inSpace ? '(jω) in 3D' : '(s)'));
+  }
+  showSignalTools();
+  schedule();
+}
+showSignalTools();
 
 const planes = tones.map((tone) => mountPlane(planeLayers[tone].map, {
   name: symbols[tone].transform + '(s)', tone, onProbe: setProbe, onLimit: setPlaneLimit,
@@ -392,6 +446,7 @@ function moveTo(kind: 'pole' | 'zero', index: number, to: Complex, done: boolean
   }
   const next = moveRoot(dragged.system, kind, dragged.index, to);
   if (done) dragged = null;
+  showLive(done);
   writeSystem(next, done);
 }
 function addAt(kind: 'pole' | 'zero', at: Complex) {
@@ -421,7 +476,25 @@ function writeSystem(system: Factored, done: boolean) {
     wroteAt = performance.now();
     showEntries();
   } else writeLater = window.setTimeout(showEntries, 120);
+  zoomedText = entriesText();
   changed(done);
+}
+/** On a phone the output is off screen while a pole or slider moves. This lets it float over the page until the drag ends. */
+const phone = matchMedia('(max-width: 44rem)');
+let touchedAt = 0;
+let liveEnds = 0;
+window.addEventListener('pointerdown', ({ clientY }) => { touchedAt = clientY; }, { capture: true, passive: true });
+function showLive(done: boolean) {
+  const { dataset } = byId('app');
+  clearTimeout(liveEnds);
+  if (done) {
+    liveEnds = window.setTimeout(() => { delete dataset.live; }, 900);
+    return;
+  }
+  if ('live' in dataset || !phone.matches || plots.classList.contains('has-enlarged')) return;
+  const { top, bottom } = cell('time', 'output').box.getBoundingClientRect();
+  if (top >= 0 && bottom <= innerHeight) return;
+  dataset.live = touchedAt < innerHeight * 0.45 ? 'bottom' : 'top';
 }
 function writeRoots(system: Factored, digits = 4) {
   state.poles = entryRoots(system.poles.map(({ at }) => at), digits);
@@ -453,6 +526,7 @@ function switchMode(mode: State['mode']) {
     return;
   }
   state.mode = mode;
+  zoomedText = entriesText();
   kept = { shown: mode === 'roots' ? rootsText() : state.system, state: before };
   showEntries();
   changed(true);
@@ -460,18 +534,37 @@ function switchMode(mode: State['mode']) {
 /** The state before each conversion, by what the conversion wrote. It returns when nothing was edited in between. */
 const keptInputs = new Map<string, State>();
 const keptInput = () => keptInputs.get(state.form + ' ' + state.input);
+/** An input that has no formula in the other form. It stays as it is, and a notice says why. */
+let refused: { input: string; form: InputForm } | null = null;
 function switchInput(form: InputForm) {
   finishTyping();
   typedAt = -Infinity;
   settleValues();
   if (state.form === form) return;
+  const entry = inputEntry();
+  if (entry.kind === 'error') {
+    // Its own notice says what to correct.
+    schedule(true);
+    fields.input.focus();
+    return;
+  }
   const before = structuredClone(state);
   const kept = keptInput();
   // The system can use the same letter. Once its slider has moved, the entry from before is another signal.
   if (kept && Object.entries(kept.values).every(([each, value]) => (state.values[each] ?? value) === value)) {
     state = { ...state, input: kept.input, values: { ...kept.values, ...state.values } };
-  } else state.input = convertInput(state.input, before.form, form, sliderValues()) ?? '';
+  } else if (entry.kind !== 'empty') {
+    const next = convertInput(state.input, before.form, form, sliderValues());
+    if (next === null) {
+      refused = { input: state.input, form };
+      schedule(true);
+      announce(refusedNotice(refused).text);
+      return;
+    }
+    state.input = next;
+  }
   state.form = form;
+  zoomedText = entriesText();
   keptInputs.set(form + ' ' + state.input, before);
   // The signal is the same, so leave the marked frequency alone.
   if (state.input) followed = state.input;
@@ -479,15 +572,31 @@ function switchInput(form: InputForm) {
   changed(true);
   if (!state.input) fields.input.focus();
 }
-/** Says why the field is empty after a conversion that did not work. */
+const signalName = (form: InputForm) => form === 'time' ? 'x(t)' : 'X(s)';
+function refusedNotice({ form }: { form: InputForm }): Notice {
+  const { timeFormula, picture: { spectrum } } = solution.input;
+  if (form === 'transform' && isMissing(spectrum) && timeFormula?.everlasting.length) return { level: 'caution', text: spectrum.missing, fix: 'switch-on' };
+  return { level: 'caution', text: 'No short formula found for ' + signalName(form) + '.', fix: 'start-over' };
+}
+/** Clears the field for an entry in the other form. The way back stays open. */
+function startOver(form: InputForm) {
+  finishTyping();
+  const before = structuredClone(state);
+  state.input = '';
+  state.form = form;
+  keptInputs.set(form + ' ', before);
+  showEntries();
+  changed(true);
+  fields.input.focus();
+}
+/** Says how to go on after the field was cleared for the other form. */
 function emptiedNotice(): Notice | null {
   if (state.input || !keptInput()?.input) return null;
   const [name, back] = state.form === 'time' ? ['x(t)', 'Transform'] : ['X(s) or X(ω)', 'Time'];
-  return { level: 'stop', text: 'This input has no short formula here. Enter ' + name + ', or press ' + back + ' to go back.' };
+  return { level: 'stop', text: 'Enter ' + name + ', or press ' + back + ' to go back.' };
 }
 function setAdding(next: typeof adding) {
   adding = next;
-  byId('move-tool').setAttribute('aria-pressed', String(next === null));
   byId('add-pole').setAttribute('aria-pressed', String(next === 'pole'));
   byId('add-zero').setAttribute('aria-pressed', String(next === 'zero'));
   schedule();
@@ -533,6 +642,15 @@ function showNotices(tone: Tone, notices: readonly Notice[]) {
       });
       item.append(button);
     }
+    if (notice.fix === 'start-over') {
+      const form = state.form === 'time' ? 'transform' : 'time';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'fix';
+      button.textContent = 'Clear and enter ' + signalName(form);
+      button.addEventListener('click', () => startOver(form));
+      item.append(button);
+    }
     return item;
   }));
 }
@@ -573,24 +691,99 @@ function typeset(id: string, latex: string) {
   if (shownMarkup.get(id) === latex) return;
   shownMarkup.set(id, latex);
   // Match the tight spacing of the entry fields.
-  byId(id).innerHTML = latex ? convertLatexToMarkup(latex, { registers: { thinmuskip: { glue: { dimension: 1, unit: 'mu' } } } }) : '';
+  byId(id).innerHTML = '<span aria-hidden="true">' + convertLatexToMarkup(latex, { registers: { thinmuskip: { glue: { dimension: 1, unit: 'mu' } } } })
+    + '</span>';
+  if (id === 'output-formula') return;
+  const words = document.createElement('span');
+  words.className = 'screen-reader';
+  words.textContent = spokenText(latex);
+  byId(id).append(words);
+}
+
+/** LaTeX of the output as it stands on the page. */
+let outputLatex: string | null = null;
+const formulaBox = byId('output-formula');
+const fadeFormula = fadeEdges(formulaBox);
+/** A long formula gets smaller type before it has to scroll. */
+function fitFormula() {
+  formulaBox.style.fontSize = '';
+  const { clientWidth, scrollWidth } = formulaBox;
+  if (outputLatex && scrollWidth > clientWidth) formulaBox.style.fontSize = 1.1 * Math.max(0.72, (clientWidth - 1) / scrollWidth) + 'rem';
+  fadeFormula();
+}
+new ResizeObserver(fitFormula).observe(formulaBox.parentElement!);
+// The formula is wider in its own font, which arrives late.
+document.fonts.addEventListener('loadingdone', fitFormula);
+formulaBox.addEventListener('wheel', (event) => {
+  const step = event.deltaY;
+  const { scrollLeft, clientWidth, scrollWidth } = formulaBox;
+  if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(step) || (step < 0 ? scrollLeft <= 0 : scrollLeft + clientWidth >= scrollWidth - 1)) return;
+  event.preventDefault();
+  formulaBox.scrollLeft += step;
+}, { passive: false });
+// The letters on the page would copy in a jumble.
+document.addEventListener('copy', (event) => {
+  const within = formulaBox.contains(getSelection()?.anchorNode ?? null) || document.activeElement === formulaBox;
+  if (!outputLatex || !within) return;
+  event.clipboardData?.setData('text/plain', outputLatex);
+  event.preventDefault();
+});
+
+/** What the LaTeX button of each pane copies. */
+function latexFor(tone: Tone): string | null {
+  if (tone === 'output') return outputLatex;
+  if (tone === 'input') return fields.input.value || null;
+  if (state.mode === 'formula') return fields.system.value || null;
+  const system = systemFactored(systemEntry(), sliderValues());
+  // One digit less than the list of roots has, so that 4 does not come out as 4.000001.
+  return system && entryLatex(system, 6);
+}
+for (const tone of tones) {
+  const button = byId<HTMLButtonElement>('copy-' + tone);
+  const word = button.querySelector('span')!;
+  const icon = button.querySelector('path')!;
+  const before = icon.getAttribute('d')!;
+  let later = 0;
+  button.addEventListener('click', async () => {
+    const latex = latexFor(tone);
+    if (!latex) return;
+    let copied = true;
+    try { await navigator.clipboard.writeText(latex); } catch { copied = false; }
+    word.textContent = copied ? 'Copied' : 'Blocked';
+    icon.setAttribute('d', copied ? 'm5 12.5 4.5 4.500L19 7.500' : 'M7 7l10 10M17 7 7 17');
+    announce(copied ? 'LaTeX copied.' : 'The browser blocked the clipboard.');
+    clearTimeout(later);
+    later = window.setTimeout(() => {
+      word.textContent = 'LaTeX';
+      icon.setAttribute('d', before);
+    }, 1800);
+  });
 }
 
 function showOutputFormula(side: Side) {
   const asTime = outputAs === 'time';
   typeset('output-label', name('output', asTime ? 'time' : 's') + '=');
   const latex = asTime ? side.timeFormula && timeFormulaLatex(side.timeFormula) : side.transform && transformLatex(side.transform);
-  const box = byId('output-formula');
+  const box = formulaBox;
+  outputLatex = latex || null;
+  byId<HTMLButtonElement>('copy-output').disabled = !latex;
   if (latex) {
     box.classList.remove('formula-note');
+    if (shownMarkup.get('output-formula') === latex) return;
     typeset('output-formula', latex);
+    box.setAttribute('role', 'math');
+    box.setAttribute('aria-label', 'Output formula. ' + spokenText(latex));
+    fitFormula();
     return;
   }
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', 'Output formula');
   shownMarkup.delete('output-formula');
   box.classList.add('formula-note');
   const { time, plane } = side.picture;
   box.textContent = isMissing(time) ? 'No output' : asTime ? 'No short formula. See the plot.'
     : isMissing(plane) ? plane.missing : 'No short formula.';
+  fitFormula();
 }
 
 // Drawing
@@ -601,13 +794,22 @@ const unfinished = (entry: Entry) => entry.kind === 'error';
 let held = false;
 
 function ratio(a: number, b: number) { return Math.max(a / b, b / a); }
+const entriesText = () => [state.mode, state.input, state.mode === 'roots' ? rootsText() : state.system].join('|');
+/** The entries that the zoom belongs to. A drag or a conversion moves it along. Typing does not. */
+let zoomedText = entriesText();
 /** Drops a zoom once the entries have changed so much that it no longer fits. */
 function checkZoom() {
+  const typed = entriesText() !== zoomedText;
+  zoomedText = entriesText();
   if (!fitWhenZoomed) return;
   const { fit } = solution;
   const span = ([lo, hi]: Interval) => hi - lo;
-  if (timeWindow && ratio(span(fit.time), span(fitWhenZoomed.time)) > 4) timeWindow = null;
-  if (omegaWindow && ratio(fit.omega[1], fitWhenZoomed.omega[1]) > 30) omegaWindow = null;
+  // A new signal must not begin out of sight.
+  const starts = fit.time[0] <= 0 && fit.time[1] >= 0 ? 0 : fit.time[0];
+  const hidesStart = ([lo, hi]: Interval) => lo > starts + 0.02 * span(fit.time) || hi <= starts;
+  const middle = Math.sqrt(fit.omega[0] * fit.omega[1]);
+  if (timeWindow && ((typed && hidesStart(timeWindow)) || ratio(span(fit.time), span(fitWhenZoomed.time)) > 4)) timeWindow = null;
+  if (omegaWindow && ((typed && (omegaWindow[0] > middle || omegaWindow[1] < middle)) || ratio(fit.omega[1], fitWhenZoomed.omega[1]) > 30)) omegaWindow = null;
   if (linearLimit && ratio(fit.linear, fitWhenZoomed.linear) > 4) linearLimit = null;
   if (planeLimit && ratio(fit.plane, fitWhenZoomed.plane) > 4) planeLimit = null;
   if (!timeWindow && !omegaWindow && !linearLimit && !planeLimit) fitWhenZoomed = null;
@@ -627,7 +829,9 @@ function refresh() {
     if (!unfinished(input) && !unfinished(system) && !dragged && !waiting) {
       for (const [each, value] of Object.entries(state.values)) remembered.set(each, value);
       state.values = Object.fromEntries(values);
-      sliders.update(names, state.values, refit);
+      // A letter in both entries belongs to the system.
+      const ofSystem = sliderNames({ kind: 'empty' }, system);
+      sliders.update({ input: names.filter((each) => !ofSystem.includes(each)), system: ofSystem }, state.values, refit);
       refit = false;
     }
     const form = formOf(input);
@@ -635,6 +839,11 @@ function refresh() {
     solution = solve({ input, system, values, inputAs: form });
     const emptied = emptiedNotice();
     if (emptied) solution.input = { ...solution.input, notices: [emptied] };
+    if (refused && refused.input !== state.input) refused = null;
+    if (refused) {
+      const notice = refusedNotice(refused);
+      solution.input = { ...solution.input, notices: [...solution.input.notices.filter(({ fix }) => fix !== notice.fix), notice] };
+    }
     clearTimeout(settleLater);
     if (waiting) settleLater = window.setTimeout(settle, pause);
     const doubtful = tones.some((tone) => solution[tone].notices.some(({ level }) => level !== 'good'));
@@ -665,6 +874,8 @@ function refresh() {
     showOutputFormula(solution.output);
     announceResult();
     const editable = systemFactored(system, sliderValues()) !== null;
+    byId<HTMLButtonElement>('copy-input').disabled = !state.input;
+    byId<HTMLButtonElement>('copy-system').disabled = state.mode === 'roots' ? !editable : !state.system;
     byId('mode-roots').toggleAttribute('disabled', state.mode === 'formula' && !editable);
     byId('add-pole').toggleAttribute('disabled', !editable);
     byId('add-zero').toggleAttribute('disabled', !editable);
@@ -703,6 +914,9 @@ function draw() {
   const time = timeWindow ?? fit.time;
   const omega = shownOmega(fit);
   const limit = planeLimit ?? fit.plane;
+  const moved = { time: timeWindow !== null, frequency: (scale === 'linear' ? linearLimit : omegaWindow) !== null, plane: planeLimit !== null };
+  for (const [row, away] of Object.entries(moved)) plots.querySelector('[data-row="' + row + '"] [data-zoom="fit"]')!.toggleAttribute('data-moved', away);
+  byId('fit-all').toggleAttribute('data-moved', Object.values(moved).includes(true));
   const parts = byId<HTMLInputElement>('show-parts').checked;
   const vectors = byId<HTMLInputElement>('show-vectors').checked;
   const open = (row: string) => !plots.querySelector('[data-row="' + row + '"]')!.classList.contains('folded');
@@ -758,41 +972,13 @@ function choices(attribute: string, pick: (value: string) => void) {
 }
 choices('quantity', (value) => { quantity = value as typeof quantity; });
 choices('scale', (value) => { scale = value as typeof scale; });
-choices('plane', (value) => {
-  planeMode = value as typeof planeMode;
-  mapHost.hidden = planeMode === 'surface';
-  surfaceHost.hidden = planeMode === 'map';
-  byId('whole-label').hidden = surfaceViews.hidden = planeMode === 'map';
-  if (planeMode === 'surface') setAdding(null);
-});
-choices('signals', (value) => {
-  signalMode = value as typeof signalMode;
-  const inSpace = signalMode === 'spectrum';
-  spectrumViews.hidden = !inSpace;
-  for (const tone of signals) {
-    planeLayers[tone].map.hidden = inSpace;
-    planeLayers[tone].other.hidden = !inSpace;
-    const { box } = cell('plane', tone);
-    const { transform } = symbols[tone];
-    box.querySelector('.cell-name')!.innerHTML = convertLatexToMarkup(transform + (inSpace ? '(j\\omega)' : '(s)'));
-    const enlarge = box.querySelector('.enlarge')!;
-    const word = box.classList.contains('enlarged') ? 'Shrink ' : 'Enlarge ';
-    enlarge.setAttribute('aria-label', word + transform + (inSpace ? '(jω) in 3D' : '(s)'));
-  }
-});
 for (const id of ['show-parts', 'show-vectors', 'whole-surface']) byId(id).addEventListener('change', () => schedule());
-byId('move-tool').addEventListener('click', () => setAdding(null));
 byId('fit-all').addEventListener('click', () => { for (const kind of ['time', 'frequency', 'plane']) zoom(kind, 'fit'); });
 byId('add-pole').addEventListener('click', (event) => startAdding('pole', event.detail === 0));
 byId('add-zero').addEventListener('click', (event) => startAdding('zero', event.detail === 0));
 function startAdding(kind: 'pole' | 'zero', byKeyboard: boolean) {
-  // The toolbar is always in reach, so the system map can be folded away or behind an enlarged plot.
-  const { box } = cell('plane', 'system');
-  if (plots.classList.contains('has-enlarged') && !box.classList.contains('enlarged')) setEnlarged(null);
-  if (box.closest('.row.folded')) box.closest('.row')!.querySelector<HTMLButtonElement>('.fold')!.click();
-  if (planeMode === 'surface') plots.querySelector<HTMLButtonElement>('[data-plane="map"]')!.click();
   setAdding(adding === kind ? null : kind);
-  // On a phone the system map can lie below the screen.
+  // The lower part of the map can lie below the screen.
   if (adding) mapHost.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   // A click from the keyboard reports no press count. Go to the map, where the arrows place the root.
   if (adding && byKeyboard) mapHost.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
@@ -811,6 +997,7 @@ for (const row of plots.querySelectorAll<HTMLElement>('.row')) {
     }
     const folded = row.classList.toggle('folded');
     fold.setAttribute('aria-expanded', String(!folded));
+    if (kind === 'plane') setAdding(null);
     schedule();
   });
 }
@@ -841,22 +1028,27 @@ function zoom(kind: string, how: string) {
   schedule();
 }
 
-/** A tall window has room for the keypad. A short one shows it while a field has focus, unless it was opened or closed by hand. */
+/** With a mouse the keypad opens only from its button, and the choice is kept. Fingers get it in a tall window, or while a field has focus. */
 const keypadToggle = byId('keypad-toggle');
 const tall = matchMedia('(min-height: 54rem)');
 let keypadChoice: 'open' | 'closed' | null = null;
+try {
+  const saved = localStorage.getItem('ltisyscalc-keypad');
+  if (saved === 'open' || saved === 'closed') keypadChoice = saved;
+} catch { /* Storage can be off. */ }
 function showKeypad() {
   const { dataset } = byId('app');
-  dataset.keypad = keypadChoice ?? (tall.matches ? 'open' : 'auto');
+  dataset.keypad = keypadChoice ?? (precise.matches ? 'closed' : tall.matches ? 'open' : 'auto');
   keypadToggle.setAttribute('aria-pressed', String(dataset.keypad === 'open' || (dataset.keypad === 'auto' && 'editing' in dataset)));
 }
 showKeypad();
-tall.addEventListener('change', showKeypad);
+for (const query of [tall, precise]) query.addEventListener('change', showKeypad);
 new MutationObserver(showKeypad).observe(byId('app'), { attributes: true, attributeFilter: ['data-editing'] });
 // Leave the caret in its field.
 keypadToggle.addEventListener('pointerdown', (event) => event.preventDefault());
 keypadToggle.addEventListener('click', () => {
   keypadChoice = keypadToggle.getAttribute('aria-pressed') === 'true' ? 'closed' : 'open';
+  try { localStorage.setItem('ltisyscalc-keypad', keypadChoice); } catch { /* The choice lasts until the page closes. */ }
   showKeypad();
 });
 // Focus passes through nothing on its way from a field to a key, so wait a moment before hiding the keys.
@@ -866,6 +1058,10 @@ byId('app').addEventListener('focusin', (event) => {
   if (!editing(event)) return;
   clearTimeout(leaving);
   byId('app').dataset.editing = '';
+});
+// Enter can close the keys while the field keeps the focus. A tap brings them back.
+byId('app').addEventListener('click', (event) => {
+  if (event.target instanceof Element && event.target.closest('.entry-field')) byId('app').dataset.editing = '';
 });
 byId('app').addEventListener('focusout', (event) => {
   if (!editing(event)) return;

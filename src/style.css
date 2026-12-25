@@ -1,5 +1,5 @@
 /* The page is one open sheet. Space and type separate its parts. Lines and boxes stay out. */
-html { scroll-padding-bottom: 4.5rem; }
+html { scroll-padding-bottom: 1rem; }
 body { min-height: 100dvh; display: flex; flex-direction: column; }
 [hidden] { display: none !important; }
 svg { display: block; }
@@ -11,43 +11,57 @@ svg { display: block; }
 }
 .brand { display: flex; align-items: center; gap: 0.5rem; margin: 0; font-size: 1.05rem; font-weight: 680; letter-spacing: -0.015em; }
 .brand svg { width: 1.6rem; }
-.brand path, .icon-button path, .toolbar path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.brand path, .icon-button path, .bar-actions path, .add-tools path, .copy path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .brand path { stroke: var(--system); stroke-width: 2.8; }
 .bar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
 /* Its own label is all that it ever shows. */
 #examples { width: 6.7rem; }
 /* The clear border shows up in forced colors. */
-.icon-button, .text-button, .menu select, .segments button, .zoom button, .toolbar button, .fix {
+.icon-button, .text-button, .menu select, .segments button, .zoom button, .add-tools button, .view-menu, .fix, .copy {
   border: 1px solid transparent; border-radius: 0.5rem; background: none; cursor: pointer; white-space: nowrap;
 }
-.menu option { background: var(--figure); }
+:is(.menu, .view-tools) option { background: var(--figure); }
 .icon-button { display: grid; place-items: center; width: 2.1rem; height: 2.1rem; padding: 0; }
 .icon-button svg { width: 1.15rem; }
 .text-button, .menu select { min-height: 2.1rem; padding: 0 0.65rem; font-size: 0.85rem; }
 .menu select { padding-inline: 0.4rem; }
+.text-button:has(svg) { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; }
+.text-button svg { width: 1.05rem; }
+.text-button[aria-pressed="true"] { background: var(--chosen); }
 button:disabled { opacity: 0.42; cursor: default; }
-:is(.icon-button, .text-button, .segments button, .zoom button, .toolbar button, .menu select):hover:not(:disabled, [aria-pressed="true"]) { background: var(--inset); }
+:is(.icon-button, .text-button, .copy, .segments button, .zoom button, .add-tools button, .menu select, .view-menu):hover:not(:disabled, [aria-pressed="true"]) { background: var(--inset); }
 
 /* Main grid. The operators sit in narrow gutters between the panes. */
-main { --gutter: 1.8rem; flex: 1; display: flex; flex-direction: column; gap: 0.4rem; padding: 0.3rem 1rem 3.9rem; min-height: 0; }
+main { --gutter: 1.8rem; flex: 1; display: flex; flex-direction: column; gap: 0.4rem; padding: 0.3rem 1rem 0.8rem; min-height: 0; }
 .entries, .cells { display: grid; grid-template-columns: minmax(0, 1fr) var(--gutter) minmax(0, 1fr) var(--gutter) minmax(0, 1fr); }
 .operator { align-self: center; text-align: center; color: var(--muted); font-size: 1.2rem; user-select: none; }
 
-/* Entries */
-.entry { display: flex; flex-direction: column; min-width: 0; }
+/* Entries. All three share the rows of the grid, so that the lines under the fields stand at one height. */
+.entries { grid-template-rows: auto auto auto auto; }
+.entry { display: grid; grid-template: subgrid / minmax(0, 1fr); grid-row: 1 / span 4; min-width: 0; }
+.entries .operator { grid-row: 2; }
 .entry > header { display: flex; align-items: center; gap: 0.6rem; min-height: 1.75rem; }
 .entry h2 { margin: 0; font-size: 1.02rem; font-weight: 660; color: var(--tone-text); }
 .entry-row { display: flex; align-items: center; gap: 0.45rem; min-height: 3.4rem; }
-.entry-label { flex: none; color: var(--muted); font-size: 1.05rem; }
+/* Next to a list of poles and zeros the others keep their own height. */
+.entries:has(#roots-rows:not([hidden])) :is([data-tone="input"] .entry-row, .result, .operator) { align-self: start; }
+.entries:has(#roots-rows:not([hidden])) .operator { display: grid; place-items: center; height: 3.4rem; }
+.entry-label { position: relative; flex: none; color: var(--muted); font-size: 1.05rem; }
 /* A thin line marks what can be typed in. */
-.entry-field { flex: 1; min-width: 0; border-bottom: 1px solid var(--stroke); }
+.entry-field { flex: 1; align-self: stretch; display: flex; flex-direction: column; justify-content: center; min-width: 0; border-bottom: 1px solid var(--stroke); cursor: text; }
 .entry-field:hover { border-color: var(--axis); }
 .entry-field:focus-within { border-color: var(--tone); box-shadow: 0 1px var(--tone); }
-.formula { flex: 1; min-width: 0; padding-block: 0.35rem; overflow-x: auto; overflow-y: hidden; font-size: 1.1rem; scrollbar-width: thin; white-space: nowrap; }
+/* Fades at the ends show that a long formula goes on. */
+.formula { flex: 1; min-width: 0; padding-block: 0.35rem; overflow-x: auto; overflow-y: hidden; font-size: 1.1rem; scrollbar-width: none; white-space: nowrap; }
+/* One click takes the whole formula, ready to copy. */
+.formula, .formula * { user-select: all; -webkit-user-select: all; }
+.formula ::selection { background: var(--tone-tint); }
+.copy { display: inline-flex; align-items: center; gap: 0.25rem; min-height: 1.6rem; margin-left: auto; padding: 0 0.45rem; color: var(--muted); font-size: 0.78rem; }
+.copy svg { width: 0.95rem; }
 .formula-note { color: var(--muted); font-size: 0.9rem; white-space: normal; }
 .roots-rows .entry-row { min-height: 2.1rem; }
 .roots-rows .entry-label { width: 2.7rem; font-size: 0.85rem; }
-.notices { display: grid; align-content: start; gap: 0.15rem; min-height: 1.35rem; margin: auto 0 0; padding: 0; list-style: none; font-size: 0.82rem; }
+.notices { display: grid; align-content: start; gap: 0.15rem; min-height: 1.35rem; margin: 0.25rem 0 0; padding: 0; list-style: none; font-size: 0.82rem; }
 .notices li { display: flex; align-items: flex-start; gap: 0.35rem; min-width: 0; color: var(--muted); }
 .notices svg { flex: none; width: 1rem; height: 1rem; margin-top: 0.08rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .notices li[data-level="good"] svg { color: var(--tone-text); }
@@ -60,8 +74,8 @@ main { --gutter: 1.8rem; flex: 1; display: flex; flex-direction: column; gap: 0.
 .segments button[aria-pressed="true"] { background: var(--chosen); color: var(--ink); }
 
 /* Sliders */
-.sliders { display: flex; flex-wrap: wrap; gap: 0.2rem 1.8rem; }
-.slider { display: flex; align-items: center; gap: 0.45rem; flex: 1 1 15rem; max-width: 26rem; }
+.sliders { display: grid; align-content: start; }
+.slider { display: flex; align-items: center; gap: 0.45rem; min-width: 0; }
 .slider-name { display: inline-flex; align-items: center; gap: 0.25rem; }
 .slider-box { width: 4.6rem; padding: 0.15rem 0.35rem; border: 1px solid var(--stroke); border-radius: 0.25rem; background: var(--page); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
 .slider-box[aria-invalid] { border-color: var(--stop); outline-color: var(--stop); }
@@ -81,9 +95,11 @@ main { --gutter: 1.8rem; flex: 1; display: flex; flex-direction: column; gap: 0.
 .row-tools { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1.1rem; }
 .check { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 1.6rem; font-size: 0.8rem; color: var(--muted); cursor: pointer; }
 .check input { margin: 0; accent-color: var(--ink); }
-.view-choice { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; font-size: 0.8rem; color: var(--muted); }
 .zoom { display: inline-flex; margin-left: auto; }
 .zoom button { min-width: 1.75rem; min-height: 1.6rem; padding: 0 0.45rem; font-size: 0.78rem; color: var(--muted); }
+/* The plots have left the range that shows everything. */
+[data-moved] { font-weight: 680; }
+:is(.zoom button, .text-button)[data-moved] { color: var(--accent); }
 .cells { flex: 1; min-height: 0; }
 .cell { position: relative; min-width: 0; min-height: 0; }
 .cell-plot { position: absolute; inset: 0; }
@@ -94,18 +110,19 @@ main { --gutter: 1.8rem; flex: 1; display: flex; flex-direction: column; gap: 0.
 .enlarge svg { width: 0.95rem; }
 .plots.stale .cell-plot { opacity: 0.45; }
 
-/* Tools stay in reach at the bottom of the window. A solid button is the tool in hand. */
-.toolbar {
-  position: fixed; z-index: 2; left: 50%; bottom: max(0.6rem, env(safe-area-inset-bottom)); translate: -50% 0;
-  display: flex; align-items: center; gap: 2px; padding: 0.25rem; border: 1px solid var(--stroke); border-radius: 0.9rem;
-  background: light-dark(var(--figure), var(--inset)); box-shadow: 0 0.25rem 0.9rem rgb(10 20 40 / 0.14);
-}
-.toolbar button { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.1rem; padding: 0 0.7rem; border-radius: 0.65rem; font-size: 0.83rem; font-weight: 500; }
-.toolbar svg { width: 1.05rem; }
-.toolbar button:hover:not(:disabled, [aria-pressed="true"]) { background: light-dark(var(--inset), var(--chosen)); }
-.toolbar button[aria-pressed="true"] { background: var(--ink); color: var(--page); }
-.toolbar #keypad-toggle[aria-pressed="true"] { background: var(--chosen); color: var(--ink); }
-.toolbar-line { width: 1px; height: 1.3rem; margin-inline: 0.3rem; background: var(--stroke); }
+/* Each s-plane plot carries its own tools beside its name. A solid button is the tool in hand. */
+.row[data-row="plane"] .cell-plot { top: 1.9rem; }
+.row[data-row="plane"] .cell-missing { top: 2rem; }
+.view-tools { position: absolute; top: 0.05rem; left: 3.5rem; right: 2.1rem; display: flex; align-items: center; gap: 0.5rem; min-height: 1.8rem; }
+:is(.view-tools, .view-angles, .add-tools) button { min-height: 1.5rem; padding: 0 0.5rem; font-size: 0.78rem; }
+.view-angles { position: absolute; bottom: 0.2rem; left: 0.2rem; }
+.view-menu { display: none; min-width: 0; min-height: 1.6rem; padding: 0 0.25rem; font-size: 0.8rem; font-weight: 500; field-sizing: content; }
+.add-tools { position: absolute; top: 0.2rem; right: 2.3rem; display: inline-flex; gap: 2px; }
+.add-tools button { display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem; color: var(--muted); font-weight: 500; }
+.add-tools svg { width: 0.95rem; }
+.add-tools path { stroke-width: 2.4; }
+.add-tools button[aria-pressed="true"] { background: var(--ink); color: var(--page); }
+.whole-surface { position: absolute; top: 0.15rem; right: 2.3rem; font-size: 0.78rem; white-space: nowrap; }
 
 /* One plot fills the area. The others wait. */
 .plots.has-enlarged { min-height: 24rem; }
@@ -130,42 +147,68 @@ dialog h2 { margin: 0; font-size: 1.1rem; }
 kbd { padding: 0.05rem 0.3rem; border: 1px solid var(--stroke); border-radius: 0.25rem; background: var(--inset); font: 0.85em ui-monospace, Consolas, monospace; white-space: nowrap; }
 .no-script { padding: 1rem; }
 
-/* Wide screens keep the keypad docked under the plots. */
+/* Wide screens show everything at once. An open keypad stands under the entries and moves the plots down. */
 @media (min-width: 60.01rem) {
   main { height: calc(100dvh - 2.8rem); min-height: 40rem; }
-  .notices { min-height: 2.45rem; }
-  .keypad { order: 1; z-index: 3; }
+  main:is([data-keypad="open"], [data-keypad="auto"][data-editing]) { height: auto; min-height: max(44rem, calc(100dvh - 2.8rem)); }
   main[data-keypad="closed"] .keypad, main[data-keypad="auto"]:not([data-editing]) .keypad { display: none; }
 }
-/* A short window has no room to spare, so the keypad floats over the lowest row. */
-@media (min-width: 60.01rem) and (max-height: 53.99rem) {
-  .keypad { position: fixed; inset: auto 1rem 4rem; box-shadow: 0 0.2rem 1.2rem rgb(0 0 0 / 0.25); }
-  main[data-keypad="open"] { height: auto; min-height: 55rem; padding-bottom: 11rem; }
+/* Narrow plots have less room beside their names. */
+@media (max-width: 70rem) {
+  .add-tools span { display: none; }
 }
-@media (min-width: 60.01rem) and (min-height: 54rem) {
-  main[data-keypad="open"] { min-height: 46rem; }
+@media (max-width: 64rem) {
+  .whole-surface { top: auto; right: 0.4rem; bottom: 0.2rem; }
 }
 
-/* Narrow screens stack the panes. Plots in a row then line up along one axis. */
+/* Tablets keep cause and effect side by side. Only the output formula moves below the entries. */
 @media (max-width: 60rem) {
-  main { padding-inline: 0.75rem; }
-  #keypad-toggle, main .keypad, main[data-editing] .toolbar { display: none; }
+  main { --gutter: 1.2rem; padding-inline: 0.75rem; }
+  #keypad-toggle, main .keypad { display: none; }
   main[data-editing] .keypad { display: block; position: fixed; z-index: 3; inset: auto 0 var(--keyboard, 0px); box-shadow: 0 -0.2rem 1rem rgb(0 0 0 / 0.2); }
   main[data-editing] { padding-bottom: 9rem; }
   .entry-field { scroll-margin-block: 4rem 9rem; }
-  .entries { gap: 0.9rem; }
-  .cells { gap: 0.4rem; }
-  .entries, .cells { grid-template-columns: minmax(0, 1fr); }
-  .operator { display: none; }
+  .entries { grid-template-columns: minmax(0, 1fr) var(--gutter) minmax(0, 1fr); }
+  .entry[data-tone="output"] { grid-area: 5 / 1 / span 3 / -1; margin-top: 0.5rem; }
+  .entry[data-tone="system"] + .operator { display: none; }
   .row, .row[data-row="plane"] { flex: none; min-height: 0; }
   .cells { flex: none; }
   .cell { height: 9.5rem; }
-  .row[data-row="plane"] .cell { height: 12.5rem; }
-  .row[data-row="plane"] .cell[data-tone="system"] { height: 18rem; }
+  .row[data-row="plane"] .cell { height: 14rem; }
   .row.has-enlarged .cell.enlarged { height: 75dvh; }
   .plots { gap: 0.8rem; }
+  .view-tools .segments, .view-angles { display: none; }
+  .view-menu { display: block; }
+  /* The name, the menu and two buttons do not fit in one line. */
+  .add-tools { top: auto; right: 0.2rem; bottom: 0.2rem; }
+  .add-tools button:not([aria-pressed="true"]) { background: var(--figure); }
+  .cell[data-tone="system"] .plane-notes { bottom: 3.1rem; }
+}
+/* Phones stack the panes. Plots in a row then line up along one axis. */
+@media (max-width: 44rem) {
+  .entries { gap: 0.9rem; }
+  .cells { gap: 0.4rem; }
+  .entries, .cells { grid-template-columns: minmax(0, 1fr); }
+  .entry, .entry[data-tone="output"] { display: flex; flex-direction: column; grid-area: auto; margin: 0; }
+  .operator { display: none; }
+  .add-tools { top: 0.2rem; right: 2.3rem; bottom: auto; }
+  .add-tools button:not([aria-pressed="true"]) { background: none; }
+  .add-tools span { display: inline; }
+  .cell[data-tone="system"] .plane-notes { bottom: 0.3rem; }
+  .row[data-row="plane"] .cell { height: 12.5rem; }
+  .row[data-row="plane"] .cell[data-tone="system"] { height: 18rem; }
+  /* While a pole or slider moves, the output floats over the page. Its place in the page stays. */
+  main[data-live] [data-row="time"] [data-tone="output"] :is(.cell-plot, .cell-name) { position: fixed; z-index: 4; pointer-events: none; }
+  main[data-live] [data-row="time"] [data-tone="output"] .cell-plot {
+    inset: 0.4rem 0.4rem auto; height: 8.5rem; border: 1px solid var(--stroke); border-radius: 0.6rem; background: var(--figure);
+    box-shadow: 0 0.2rem 1.2rem rgb(0 0 0 / 0.25); opacity: 1; transition: none;
+  }
+  main[data-live] [data-row="time"] [data-tone="output"] .cell-name { top: 0.65rem; left: 0.95rem; }
+  main[data-live="bottom"] [data-row="time"] [data-tone="output"] .cell-plot { inset: auto 0.4rem 0.4rem; }
+  main[data-live="bottom"] [data-row="time"] [data-tone="output"] .cell-name { inset: auto auto 7.4rem 0.95rem; }
 }
 @media (max-width: 34rem) {
+  .copy span { display: none; }
   .brand { font-size: 0.98rem; gap: 0.35rem; }
   /* Two rows of buttons. The second starts with the examples. */
   .bar { gap: 0.4rem 0.3rem; }
@@ -176,13 +219,32 @@ kbd { padding: 0.05rem 0.3rem; border: 1px solid var(--stroke); border-radius: 0
   .menu:has(#theme) { order: 2; }
   .menu:has(#examples) { flex: 1 1 calc(100% - 12rem); }
   .text-button { padding-inline: 0.45rem; }
+  #fit-all span { display: none; }
 }
 @media (pointer: coarse) {
-  .segments button, .zoom button, .toolbar button, .check, .fix, .fold, .icon-button, .text-button, .menu select, .slider-box { min-height: 2.75rem; }
-  .zoom button, .icon-button { min-width: 2.75rem; }
+  .segments button, .zoom button, .add-tools button, .view-menu, .check, .fix, .copy, .fold, .icon-button, .text-button, .menu select, .slider-box { min-height: 2.75rem; }
+  .zoom button, .icon-button, .copy, .add-tools button, #fit-all { min-width: 2.75rem; }
+  .row[data-row="plane"] .cell-plot { top: 2.9rem; }
+  .row[data-row="plane"] .cell-name { top: 0.75rem; }
+  .view-tools { right: 2.9rem; min-height: 2.75rem; }
+  .copy { justify-content: center; }
   .enlarge { width: 2.75rem; height: 2.75rem; }
   .slider-range { height: 2.75rem; }
-  .slider-box, .menu select { font-size: 1rem; }
+  .slider-box, .menu select, .view-menu { font-size: 1rem; }
+}
+@media (max-width: 22rem) {
+  .add-tools span { display: none; }
+}
+@media (pointer: coarse) and (min-width: 60.01rem), (pointer: coarse) and (max-width: 44rem) {
+  .add-tools { top: 0.05rem; right: 3rem; }
+}
+@media (pointer: coarse) and (min-width: 64.01rem) {
+  .whole-surface { right: 3.1rem; }
+}
+/* Large targets on narrow plots leave no room to spare. */
+@media (pointer: coarse) and (max-width: 70rem) {
+  .view-tools { gap: 0.2rem; }
+  .view-tools .segments button { padding-inline: 0.3rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .plots .cell-plot { transition: opacity 0.15s; }

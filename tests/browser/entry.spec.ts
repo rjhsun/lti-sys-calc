@@ -17,6 +17,10 @@ async function empty(page: Page, label: string) {
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.press('Backspace');
 }
+/** With a mouse the keypad opens from its button. A phone brings it up with the field. */
+async function openKeypad(page: Page, isMobile: boolean) {
+  if (!isMobile) await page.locator('#keypad-toggle').click();
+}
 /** Types without a pause between the keys. Enter finishes the entry, so that no parenthesis stays half open. */
 async function enter(page: Page, label: string, keys: string) {
   await empty(page, label);
@@ -135,11 +139,19 @@ test('units give one message and no sliders', async ({ page }) => {
   expect(outline(parse('2\\mathrm{k}A'))).toBe('[2000 A]');
 });
 
-test('Enter and Escape leave the focus in the field', async ({ page }) => {
+test('Enter and Escape leave the focus in the field, and put the keys of a phone away', async ({ page, isMobile }) => {
   await open(page);
   await empty(page, 'System');
   await page.keyboard.type('s');
   await page.keyboard.press('Enter');
+  if (isMobile) {
+    const keypad = page.locator('#keypad');
+    await expect(page.getByRole('textbox', { name: 'System', exact: true })).not.toBeFocused();
+    await expect(keypad).toBeHidden();
+    await field(page, 'System').tap();
+    await expect(keypad).toBeVisible();
+    return;
+  }
   await page.keyboard.press('Escape');
   await page.keyboard.type('+1');
   expect(await latexOf(page, 'System')).toBe('s+1');
@@ -181,7 +193,33 @@ test('pasting text and LaTeX works', async ({ page }) => {
     ['δ(t−1)+3·ω²', '\\delta\\left(t-1\\right)+3\\cdot\\omega^{2}'],
     ['$$\\dfrac{\\omega_n^2}{s^2 + 2\\zeta\\omega_n s + \\omega_n^2}$$', '\\frac{\\omega_{n}^{2}}{s^{2}+2\\zeta\\omega_{n}s+\\omega_{n}^{2}}'],
     ['e^{-t/\\tau} \\, u(t)', 'e^{-t/\\tau}u\\left(t\\right)'],
+    ['H(s) = \\frac{1}{s}', '\\frac{1}{s}'],
+    ['\\[ x\\left(t\\right) = 2u(t) \\]', '2u\\left(t\\right)'],
+    ['H(j\\omega)=\\frac{1}{1+j\\omega}', '\\frac{1}{1+j\\omega}'],
+    ['x(t)=3u(t)', '3u\\left(t\\right)'],
+    ['$1/(s+1)$', '\\frac{1}{s+1}'],
+    ['\\cos\\left(2t-14.5^\\circ\\right)', '\\cos\\left(2t-\\frac{14.5\\pi}{180}\\right)'],
+    ['\\left[1-e^{-t}\\right]u(t)', '\\left(1-e^{-t}\\right)u\\left(t\\right)'],
+    ["\\delta'\\left(t\\right)", '\\delta\\operatorname{prime}\\left(t\\right)'],
+    // Stays in sight as a word that the parser does not know.
+    ['\\operatorname{\\kern}2', '\\operatorname{kern}2'],
   ]) expect.soft(await paste(page, 'System', text), text).toBe(latex);
+});
+
+test('an entry stops nesting before typesetting gets slow', async ({ page }) => {
+  await open(page);
+  await empty(page, 'System');
+  await page.keyboard.type('('.repeat(14));
+  expect((await latexOf(page, 'System')).split('(').length - 1).toBe(10);
+  expect(await paste(page, 'System', '(1+'.repeat(40) + 's' + ')^2'.repeat(40))).toBe('');
+});
+
+test('a screen reader finds the formula of a field', async ({ page }) => {
+  await open(page);
+  const box = page.locator('#system-field [part=keyboard-sink]');
+  await expect(box).toHaveAttribute('aria-description', /fraction 4 over/);
+  await enter(page, 'System', 'cos(t)');
+  await expect(box).toHaveAttribute('aria-description', /cosine/i);
 });
 
 test('links, markup and macros never reach the editor or a name', async ({ page }) => {
@@ -267,8 +305,9 @@ test('a long entry scrolls with the caret', async ({ page }) => {
   await expect.poll(caretShows).toBe(true);
 });
 
-test('keys act on the field used last and leave the focus there', async ({ page }) => {
+test('keys act on the field used last and leave the focus there', async ({ page, isMobile }) => {
   await open(page);
+  await openKeypad(page, isMobile);
   await empty(page, 'Input');
   const key = (name: string) => page.locator('#keypad').getByRole('button', { name, exact: true });
   await key('Power of e').click();
@@ -294,8 +333,9 @@ test('keys act on the field used last and leave the focus there', async ({ page 
   expect(await latexOf(page, 'System')).toBe('');
 });
 
-test('the keypad has one tab stop and arrow keys move inside it', async ({ page }) => {
+test('the keypad has one tab stop and arrow keys move inside it', async ({ page, isMobile }) => {
   await open(page);
+  await openKeypad(page, isMobile);
   // The keypad may show only during editing. It has to stay while the focus moves to it.
   await field(page, 'System').click();
   const keypad = page.locator('#keypad');
@@ -310,6 +350,7 @@ test('the keypad has one tab stop and arrow keys move inside it', async ({ page 
 
 test('keys are large enough and a phone brings up its keyboard', async ({ page, isMobile }) => {
   await open(page);
+  await openKeypad(page, isMobile);
   await field(page, 'Input').click();
   const heights = await page.locator('#keypad button').evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().height));
   expect(Math.min(...heights)).toBeGreaterThanOrEqual(isMobile ? 44 : 36);

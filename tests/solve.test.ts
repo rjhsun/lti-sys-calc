@@ -49,6 +49,11 @@ test('impulses in ω give an exact output and no offer of u(t)', () => {
   expect(run('\\pi\\delta(\\omega-2)+\\pi\\delta(\\omega+2)', '\\frac{1}{s^2+4}').output.notices[0].level).toBe('stop');
 });
 
+test('a complex output that circles forever does not settle', () => {
+  expect(texts(run('2\\pi\\delta(\\omega+5)', '\\frac{4}{s^2+s+4}').output)).toContain('Keeps oscillating at 5 rad/s.');
+  expect(texts(run('u(t)', '\\frac{1}{s+j}').output)).toContain('Keeps oscillating at 1 rad/s around −j.');
+});
+
 describe('answers known by hand', () => {
   const cases: [string, string, (t: number) => number][] = [
     ['u(t)', '\\frac{1}{1+(1k)(1u)s}', (t) => 1 - Math.exp(-1000 * t)],

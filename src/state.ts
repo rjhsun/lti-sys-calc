@@ -39,7 +39,7 @@ function depth(latex: string): number {
   return most;
 }
 /** Commands that could carry a link, markup or a macro. No entry needs them. */
-const unsafe = /\\(href|url|html|class|css|style|def|let|newcommand|require|input|include|unicode)/i;
+const unsafe = /\\(href|url|html|class|css|style|def|let|newcommand|require|input|include|unicode|csname)/i;
 
 export function toHash(state: State): string {
   const query = new URLSearchParams();

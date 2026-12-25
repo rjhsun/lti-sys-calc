@@ -23,6 +23,15 @@ async function enter(page: Page, id: string, keys: string) {
   await page.keyboard.type(keys);
 }
 
+const planeCell = (page: Page, tone: string) => page.locator('[data-row="plane"] .cell[data-tone="' + tone + '"]');
+/** Picks a view with the buttons of a wide window or the menu of a small one. */
+async function view(page: Page, tone: string, name: string) {
+  const tools = planeCell(page, tone);
+  const menu = tools.locator('.view-menu');
+  if (await menu.isVisible()) await menu.selectOption({ label: name });
+  else await tools.locator('.view-tools').getByRole('button', { name, exact: true }).click();
+}
+
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 test('the first view shows all nine plots and the output formula', async ({ page }) => {
@@ -37,12 +46,12 @@ test('typing a system with SI prefixes changes the output', async ({ page }) => 
   await open(page);
   await enter(page, 'system-field', '1/1+(1k)(1u)s');
   await expect(page.locator('#system-notices')).toContainText('−1 k');
-  await expect(page.locator('#sliders')).toBeHidden();
+  await expect(page.locator('.slider')).toHaveCount(0);
 });
 
 test('a new letter brings a slider and removing it takes the slider away', async ({ page }) => {
   await open(page, link({ system: '\\frac{1}{s+1}' }));
-  await expect(page.locator('#sliders')).toBeHidden();
+  await expect(page.locator('.slider')).toHaveCount(0);
   await enter(page, 'system-field', 'b/(s+b)');
   const slider = page.getByRole('slider', { name: 'b', exact: true });
   await expect(slider).toBeVisible();
@@ -51,7 +60,7 @@ test('a new letter brings a slider and removing it takes the slider away', async
   await box.press('Enter');
   await expect(page.locator('#system-notices')).toContainText('−4.7 k');
   await enter(page, 'system-field', '1/(s+1)');
-  await expect(page.locator('#sliders')).toBeHidden();
+  await expect(page.locator('.slider')).toHaveCount(0);
 });
 
 test('the page says why there is no output', async ({ page }) => {
@@ -110,9 +119,14 @@ test('a constant is an impulse once the input is a transform', async ({ page }) 
   expect(await inputLatex(page)).toContain('delta');
 });
 
-test('an input without a short transform leaves an empty field and a way back', async ({ page }) => {
+test('an input without a short transform stays, and can make room for X(s)', async ({ page }) => {
   await open(page, link({ input: 'e^{-t^2}', system: '\\frac{1}{s+1}' }));
   await inputAs(page, 'Transform').click();
+  await expect(page.locator('#input-notices')).toContainText('No short formula found for X(s)');
+  await expect(inputAs(page, 'Time')).toHaveAttribute('aria-pressed', 'true');
+  expect(await inputLatex(page)).toContain('e^{-t');
+  await expect(page.locator('.cell-plot:visible')).toHaveCount(9);
+  await page.getByRole('button', { name: 'Clear and enter X(s)' }).click();
   await expect(page.locator('#input-notices')).toContainText('press Time to go back');
   expect(await inputLatex(page)).toBe('');
   await expect(page.locator('#input-field math-field')).toBeFocused();
@@ -126,6 +140,165 @@ test('an input without a short transform leaves an empty field and a way back', 
   await inputAs(page, 'Time').click();
   // The editor adds braces of its own.
   expect((await inputLatex(page)).replace('^{2}', '^2')).toBe('e^{-t^2}');
+});
+
+test('an input that cannot convert says why', async ({ page }) => {
+  await open(page, link({ input: 'e^{-2t}', system: '\\frac{1}{s+3}' }));
+  await inputAs(page, 'Transform').click();
+  await expect(page.locator('#input-notices')).toContainText('has no Fourier transform');
+  await page.locator('#input-notices').getByRole('button', { name: 'Multiply by u(t)' }).click();
+  await inputAs(page, 'Transform').click();
+  await expect(inputAs(page, 'Transform')).toHaveAttribute('aria-pressed', 'true');
+  expect(await inputLatex(page)).toBe('\\frac{1}{s+2}');
+  // A typo keeps its own message.
+  await inputAs(page, 'Time').click();
+  await enter(page, 'input-field', 'u(t)+');
+  await inputAs(page, 'Transform').click();
+  await expect(page.locator('#input-notices')).toContainText('missing after the +');
+  expect(await inputLatex(page)).toBe('u\\left(t\\right)+');
+});
+
+test('the lines under the input and the system stand at one height', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const gap = () => page.evaluate(() => {
+    const [input, system] = ['input-field', 'system-field'].map((id) => document.getElementById(id)!.getBoundingClientRect().bottom);
+    return Math.abs(input - system);
+  });
+  expect(await gap()).toBeLessThan(0.1);
+  await enter(page, 'system-field', '1/1+1/1+1/s');
+  await expect.poll(gap).toBeLessThan(0.1);
+  await page.setViewportSize({ width: 820, height: 1000 });
+  await expect.poll(gap).toBeLessThan(0.1);
+});
+
+test('LaTeX copies from every formula and the output pastes into a field', async ({ page, context, browserName }) => {
+  test.skip(browserName === 'webkit', 'This build of WebKit gives tests no clipboard.');
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await open(page);
+  const copied = () => page.evaluate(() => navigator.clipboard.readText());
+  const copy = async (what: string) => {
+    await page.getByRole('button', { name: 'Copy the ' + what + ' as LaTeX' }).click();
+    await expect(page.locator('#copy-' + what)).toContainText('Copied');
+    return copied();
+  };
+  expect(await copy('input')).toBe('u\\left(t\\right)');
+  expect(await copy('system')).toBe('\\frac{4}{s^{2}+as+4}');
+  await page.locator('#mode-roots').click();
+  await expect(page.locator('.slider')).toHaveCount(0);
+  expect(await copy('system')).toBe('\\frac{4}{s^2+s+4}');
+  const output = await copy('output');
+  expect(output).toMatch(/\\cos\\left\(1\.94t-14\.5\^\\circ\\right\)/);
+  // A click selects the formula, and Ctrl+C gives the same LaTeX.
+  await page.evaluate(() => navigator.clipboard.writeText(''));
+  await page.locator('#output-formula').click();
+  await page.keyboard.press('ControlOrMeta+c');
+  expect(await copied()).toBe(output);
+
+  await page.locator('#mode-formula').click();
+  await enter(page, 'system-field', '1');
+  await page.locator('#input-field math-field').click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect(page.locator('#output-notices')).toContainText('Settles to 1');
+  expect(await copy('output')).toBe(output);
+});
+
+test('with a mouse the keypad opens only from its button and stays as it was left', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'A phone brings the keys up with the field.');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page);
+  const keypad = page.locator('#keypad');
+  await page.locator('#system-field math-field').click();
+  await page.waitForTimeout(300);
+  await expect(keypad).toBeHidden();
+  await page.locator('#keypad-toggle').click();
+  await page.reload();
+  await page.locator('body.ready').waitFor();
+  await expect(keypad).toBeVisible();
+});
+
+test('a new system does not begin out of sight', async ({ page }) => {
+  await open(page);
+  const row = page.locator('[data-row="time"]');
+  const plot = row.locator('.cell[data-tone="output"] .plot-frame, .cell[data-tone="output"] svg').first();
+  await plot.scrollIntoViewIfNeeded();
+  await plot.focus().catch(() => {});
+  const box = (await row.locator('.cell[data-tone="output"]').boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.9, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2, { steps: 6 });
+  await page.mouse.up();
+  const fit = row.locator('[data-zoom="fit"]');
+  await expect(fit).toHaveAttribute('data-moved');
+  await enter(page, 'system-field', '2/(s+2)');
+  await expect(fit).not.toHaveAttribute('data-moved');
+});
+
+test('an impulse in a frequency plot names its scale', async ({ page }) => {
+  await open(page, link({ input: '\\cos\\left(5t\\right)', system: '\\frac{1}{s+1}' }));
+  await page.locator('[data-scale="linear"]').click();
+  await expect(page.locator('[data-row="frequency"] .cell[data-tone="input"]')).toContainText('0.5 · 2πδ');
+});
+
+test('the output formula has words for a screen reader', async ({ page }) => {
+  await open(page);
+  await page.locator('#output-transform').click();
+  await expect(page.getByRole('math', { name: /Output formula\. .*4 over/ })).toBeVisible();
+});
+
+test('a tablet shows cause and effect side by side', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await open(page);
+  const top = async (tone: string) => (await page.locator('[data-row="time"] .cell[data-tone="' + tone + '"]').boundingBox())!.y;
+  expect(await top('output')).toBeCloseTo(await top('input'), 0);
+});
+
+test('on a phone the output floats over the page while a slider moves', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await open(page);
+  const slider = page.getByRole('slider', { name: 'a', exact: true });
+  await slider.scrollIntoViewIfNeeded();
+  const plot = page.locator('[data-row="time"] .cell[data-tone="output"] .cell-plot');
+  const height = () => page.evaluate(() => document.documentElement.scrollHeight);
+  const before = await height();
+  await slider.evaluate((range: HTMLInputElement) => { range.value = '300'; range.dispatchEvent(new Event('input')); });
+  await expect(plot).toHaveCSS('position', 'fixed');
+  await expect(plot).toBeInViewport({ ratio: 1 });
+  expect(await height()).toBe(before);
+  await slider.dispatchEvent('change');
+  await expect(plot).toHaveCSS('position', 'absolute');
+});
+
+test('a swipe beside a pole scrolls the page and leaves the system alone', async ({ browser, browserName, baseURL }) => {
+  test.skip(browserName !== 'chromium', 'Only Chromium lets a test swipe.');
+  const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await open(page, link({ system: '\\frac{4}{s^2+s+4}' }));
+  const client = await context.newCDPSession(page);
+  const system = page.locator('#system-field math-field');
+  const latex = () => system.evaluate((field) => (field as unknown as { value: string }).value);
+  const map = page.locator('[data-row="plane"] .cell[data-tone="system"]');
+  const drag = async (aside: number, dx: number, dy: number) => {
+    await map.evaluate((cell) => window.scrollTo({ top: cell.getBoundingClientRect().top + scrollY - 250, behavior: 'instant' }));
+    const at = (await map.getByRole('button', { name: /pole/i }).first().boundingBox())!;
+    const [x, y] = [at.x + at.width / 2 - aside, at.y + at.height / 2];
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 10; i += 1) {
+      await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx * i / 10, y: y + dy * i / 10 }] });
+      await page.waitForTimeout(16);
+    }
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(200);
+  };
+  const before = await latex();
+  const from = await page.evaluate(() => scrollY);
+  await drag(18, 0, 120);
+  expect(await latex()).toBe(before);
+  expect(await page.evaluate(() => scrollY)).not.toBe(from);
+  await drag(18, -40, 4);
+  expect(await latex()).not.toBe(before);
+  await context.close();
 });
 
 test('an unfinished entry says what is missing and keeps the last plots', async ({ page }) => {
@@ -151,11 +324,11 @@ test('undo and redo cover typing and examples', async ({ page }) => {
   await open(page);
   await page.locator('#examples').selectOption({ label: 'Resonance' });
   await expect(page.locator('#undo')).toBeEnabled();
-  await expect(page.locator('#sliders')).toBeHidden();
+  await expect(page.locator('.slider')).toHaveCount(0);
   await page.locator('#undo').click();
   await expect(page.getByRole('slider', { name: 'a', exact: true })).toBeVisible();
   await page.locator('#redo').click();
-  await expect(page.locator('#sliders')).toBeHidden();
+  await expect(page.locator('.slider')).toHaveCount(0);
 });
 
 test('the address keeps the entries', async ({ page }) => {
@@ -198,7 +371,7 @@ test('switching to poles and back keeps the formula and its slider', async ({ pa
   const value = () => page.locator('#system-field math-field').evaluate((field) => (field as HTMLElement & { value: string }).value);
   const before = await value();
   await page.locator('#mode-roots').click();
-  await expect(page.locator('#sliders')).toBeHidden();
+  await expect(page.locator('.slider')).toHaveCount(0);
   await page.locator('#mode-formula').click();
   await expect(page.getByRole('slider', { name: 'a', exact: true })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Value of a' })).toHaveValue('3');
@@ -229,10 +402,10 @@ test('dragging a pole keeps the page still and can be undone', async ({ page }) 
   await page.mouse.move(at.x + at.width / 2 - 30, at.y + at.height / 2, { steps: 5 });
   // A pause this long would end a step of typing. It must not end the drag.
   await page.waitForTimeout(1000);
-  await expect(page.locator('#sliders')).toBeVisible();
+  await expect(page.locator('.slider')).toHaveCount(1);
   expect(Math.abs(await top() - before)).toBeLessThan(1);
   await page.mouse.up();
-  await expect(page.locator('#sliders')).toBeHidden();
+  await expect(page.locator('.slider')).toHaveCount(0);
   await page.locator('#undo').click();
   await expect(page.getByRole('textbox', { name: 'Value of a' })).toHaveValue('3');
 });
@@ -325,6 +498,22 @@ test('links that ask for too much still open a working page', async ({ page }) =
   await page.goto('about:blank');
   await open(page, home + '#x=u(t)&h=%5Cfrac%7B1%7D%7Bs%2Ba%7D&v.a=1e308');
   await expect(page.getByRole('textbox', { name: 'Value of a' })).toHaveValue('1');
+  for (const input of [
+    '\\exp('.repeat(40) + '-t' + ')'.repeat(40), '(1+'.repeat(20) + 't' + ')^2'.repeat(20), '\\exp('.repeat(10) + '-t' + ')'.repeat(10),
+    '['.repeat(256) + 't' + ']'.repeat(256), '\\frac1'.repeat(160) + 't', '\\sqrt'.repeat(399) + 't',
+  ]) {
+    await page.goto('about:blank');
+    const start = Date.now();
+    await open(page, link({ input }));
+    expect(Date.now() - start, input.slice(0, 20)).toBeLessThan(5000);
+  }
+});
+
+test('a link calculates what it shows', async ({ page }) => {
+  await open(page, link({ input: '1\\operatorname{\\kern}000\\cdot u(t)', system: '1' }));
+  // The command used to vanish from the field while the 1000 went into the result.
+  expect(await inputLatex(page)).toContain('kern');
+  await expect(page.locator('#input-notices li[data-level="stop"]')).toContainText('kern');
 });
 
 test('folding the row of an enlarged plot brings the others back', async ({ page }) => {
@@ -334,21 +523,113 @@ test('folding the row of an enlarged plot brings the others back', async ({ page
   await expect(page.locator('.cell:visible')).toHaveCount(6);
 });
 
-test('the toolbar places a pole on a system map that is folded away or behind another plot', async ({ page }) => {
+test('Pole and Zero stand on the system map and let go with it', async ({ page }) => {
   await open(page);
-  const map = page.locator('[data-row="plane"] .cell[data-tone="system"]');
+  const map = planeCell(page, 'system');
+  const pole = map.getByRole('button', { name: 'Add pole' });
+  const zero = map.getByRole('button', { name: 'Add zero' });
+  await pole.click();
+  await expect(pole).toHaveAttribute('aria-pressed', 'true');
+  await zero.click();
+  await expect(pole).toHaveAttribute('aria-pressed', 'false');
+  // A second press lets go.
+  await zero.click();
+  await expect(zero).toHaveAttribute('aria-pressed', 'false');
+  await pole.click();
   await page.locator('#plane-title button').click();
-  await expect(map).toBeHidden();
-  await page.locator('#add-pole').click();
-  await expect(map).toBeVisible();
-  await expect(page.locator('#move-tool')).toHaveAttribute('aria-pressed', 'false');
-  await page.locator('#move-tool').click();
-  await expect(page.locator('#add-pole')).toHaveAttribute('aria-pressed', 'false');
-  await page.getByRole('button', { name: 'Enlarge y(t)' }).click();
-  await expect(map).toBeHidden();
-  await page.locator('#add-zero').click();
-  await expect(map).toBeVisible();
-  await expect(page.locator('#add-zero')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#plane-title button').click();
+  await expect(pole).toHaveAttribute('aria-pressed', 'false');
+  await pole.click();
+  await view(page, 'system', 'Surface');
+  await expect(pole).toBeHidden();
+  await view(page, 'system', 'Map');
+  await expect(pole).toHaveAttribute('aria-pressed', 'false');
+  await pole.click();
+  const plot = map.locator('.cell-plot');
+  await plot.scrollIntoViewIfNeeded();
+  const box = (await plot.boundingBox())!;
+  await plot.click({ position: { x: box.width * 0.2, y: box.height / 2 } });
+  await expect(page.locator('#system-notices')).toContainText('Poles at');
+  await expect(page.locator('.slider')).toHaveCount(0);
+  await expect(pole).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('views change with buttons in a wide window and with a menu in a small one', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const [input, system, output] = ['input', 'system', 'output'].map((tone) => planeCell(page, tone));
+  const button = (cell: typeof input, name: string) => cell.getByRole('button', { name, exact: true });
+  await button(output, 'Spectrum').click();
+  await button(input, 'Imaginary').click();
+  for (const cell of [input, output]) {
+    await expect(cell.locator('.view-menu')).toBeHidden();
+    await expect(button(cell, 'Spectrum')).toHaveAttribute('aria-pressed', 'true');
+    await expect(button(cell, 'Imaginary')).toHaveAttribute('aria-pressed', 'true');
+  }
+  await expect(button(system, 'Map')).toHaveAttribute('aria-pressed', 'true');
+
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await expect(button(input, 'Spectrum')).toBeHidden();
+  const menu = (cell: typeof input) => cell.getByRole('combobox');
+  await expect(menu(output)).toHaveValue('imaginary');
+  await menu(input).selectOption({ label: 'Map' });
+  await expect(menu(output)).toHaveValue('map');
+  await expect(output.getByRole('group', { name: /Y\(s\)/ })).toBeVisible();
+  await menu(system).selectOption({ label: 'Surface, side' });
+  await expect(system.locator('.surface-view')).toBeVisible();
+  await expect(system.getByRole('checkbox', { name: 'Whole surface' })).toBeVisible();
+});
+
+test('the tools on the s-plane plots never cover each other', async ({ page }) => {
+  await open(page, link({ input: '\\cos\\left(5t\\right)' }));
+  const clashes = () => page.evaluate(() => [...document.querySelectorAll('[data-row="plane"] .cell')].flatMap((cell) => {
+    const all = [...cell.querySelectorAll('button, select, .check, .cell-name')].filter((each) => !each.closest('.cell-plot') && each.getClientRects().length > 0);
+    const inside = cell.getBoundingClientRect();
+    return all.flatMap((a, i) => {
+      const r = a.getBoundingClientRect();
+      const out = r.left < inside.left - 1 || r.right > inside.right + 1 ? [a.className + ' sticks out'] : [];
+      return [...out, ...all.slice(i + 1).filter((b) => {
+        const s = b.getBoundingClientRect();
+        return Math.min(r.right, s.right) - Math.max(r.left, s.left) > 2 && Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top) > 2;
+      }).map((b) => (a.textContent || a.className) + ' / ' + (b.textContent || b.className))];
+    });
+  }));
+  for (const width of [320, 375, 540, 704, 706, 768, 960, 962, 1024, 1100, 1122, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 800 });
+    await view(page, 'input', 'Map');
+    await view(page, 'system', 'Map');
+    expect(await clashes(), 'maps at ' + width).toEqual([]);
+    // Both menus say Map. The one with less room must not get cut.
+    const [free, tight] = await Promise.all(['input', 'system'].map((tone) => planeCell(page, tone).locator('.view-menu').evaluate((menu) => menu.getBoundingClientRect().width)));
+    expect(tight, 'menu at ' + width).toBeCloseTo(free, 0);
+    await view(page, 'input', 'Spectrum');
+    await view(page, 'system', 'Surface');
+    expect(await clashes(), '3D at ' + width).toEqual([]);
+  }
+});
+
+test('each slider stands under the formula with its letter', async ({ page }) => {
+  await open(page, link({ input: '\\cos\\left(bt\\right)', system: '\\frac{a}{s+a}', values: { a: 1, b: 2 } }));
+  const letters = (id: string) => page.locator('#' + id + ' .slider').evaluateAll((all) => all.map((each) => (each as HTMLElement).dataset.slider));
+  expect(await letters('input-sliders')).toEqual(['b']);
+  expect(await letters('system-sliders')).toEqual(['a']);
+  // A shared letter belongs to the system, and keeps its value.
+  await enter(page, 'system-field', 'b/(s+b)');
+  await expect.poll(() => letters('system-sliders')).toEqual(['b']);
+  expect(await letters('input-sliders')).toEqual([]);
+  await expect(page.getByRole('textbox', { name: 'Value of b' })).toHaveValue('2');
+});
+
+test('an open keypad stands between the formulas and the plots', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'A phone puts the keys at the bottom.');
+  for (const height of [720, 1000]) {
+    await page.setViewportSize({ width: 1280, height });
+    await open(page);
+    if (!await page.locator('#keypad').isVisible()) await page.locator('#keypad-toggle').click();
+    const [entries, keypad, plots] = await Promise.all(['.entries', '#keypad', '#plots'].map(async (id) => (await page.locator(id).boundingBox())!));
+    expect(keypad.y).toBeGreaterThanOrEqual(entries.y + entries.height);
+    expect(plots.y).toBeGreaterThanOrEqual(keypad.y + keypad.height);
+  }
 });
 
 test('only the system map hatches its region of convergence', async ({ page }) => {
@@ -394,8 +675,8 @@ for (const example of examples) {
   test('example draws without errors: ' + example.name, async ({ page }) => {
     const problems = await open(page, link(example.state));
     await expect(page.locator('.cell-plot:visible').first()).toBeVisible();
-    await page.locator('[data-plane="surface"]').click();
-    await page.locator('[data-signals="spectrum"]').click();
+    await view(page, 'system', 'Surface');
+    await view(page, 'input', 'Spectrum');
     await page.locator('[data-scale="linear"]').click();
     await page.locator('[data-quantity="phase"]').click();
     await page.locator('#show-parts').check();
@@ -425,7 +706,7 @@ test('a row can fold', async ({ page }) => {
 test('the input and the output switch to 3D spectra and back', async ({ page }) => {
   const problems = await open(page, link({ input: '\\cos\\left(5t\\right)', system: '\\frac{10}{s+10}' }));
   const cell = (tone: string) => page.locator('[data-row="plane"] .cell[data-tone="' + tone + '"]');
-  await page.locator('[data-signals="spectrum"]').click();
+  await view(page, 'input', 'Spectrum');
   for (const tone of ['input', 'output']) await expect(cell(tone).locator('.spectrum-stem')).toHaveCount(2);
   await expect(cell('system').getByRole('group', { name: /H\(s\)/ })).toBeVisible();
   await expect(cell('input').getByRole('button', { name: 'Enlarge X(jω) in 3D' })).toBeVisible();
@@ -436,10 +717,11 @@ test('the input and the output switch to 3D spectra and back', async ({ page }) 
   await page.keyboard.press('ArrowRight');
   await expect.poll(() => stem('input')).not.toBe(input);
   await expect.poll(() => stem('output')).not.toBe(output);
-  await expect(page.locator('#spectrum-views [aria-pressed="true"]')).toHaveCount(0);
-  await page.locator('[data-signals="map"]').click();
+  await expect(cell('output').locator('.view-angles [aria-pressed="true"]')).toHaveCount(0);
+  await expect(cell('output').locator('.view-menu')).toHaveValue('turned');
+  await view(page, 'input', 'Map');
   await expect(cell('input').getByRole('group', { name: /X\(s\)/ })).toBeVisible();
-  await expect(page.locator('#spectrum-views')).toBeHidden();
+  await expect(cell('input').locator('.view-angles')).toBeHidden();
   expect(problems).toEqual([]);
 });
 
@@ -459,7 +741,7 @@ test('DC shows on the linear scale, and on the log scale only by itself', async 
 
 test('a drag to the right moves the near side of the surface to the right', async ({ page }) => {
   await open(page, link({ system: '\\frac{1}{s+1}' }));
-  await page.locator('[data-plane="surface"]').click();
+  await view(page, 'system', 'Surface');
   const surface = page.locator('.surface-view');
   await surface.scrollIntoViewIfNeeded();
   await page.waitForTimeout(400);
@@ -467,17 +749,19 @@ test('a drag to the right moves the near side of the surface to the right', asyn
   const near = async () => Number(await surface.locator('.plane-name', { hasText: 'σ' }).getAttribute('x'));
   const before = await near();
   const box = (await surface.boundingBox())!;
-  await page.mouse.move(box.x + 12, box.y + box.height - 12);
+  // The buttons for the viewing angle stand in the left corner.
+  const start = box.x + box.width * 0.45;
+  await page.mouse.move(start, box.y + box.height - 12);
   await page.mouse.down();
-  await page.mouse.move(box.x + 52, box.y + box.height - 12, { steps: 4 });
+  await page.mouse.move(start + 40, box.y + box.height - 12, { steps: 4 });
   await page.mouse.up();
   await expect.poll(near).toBeGreaterThan(before + 3);
 });
 
 test('nothing sticks out sideways', async ({ page }) => {
   await open(page);
-  await page.locator('[data-signals="spectrum"]').click();
-  await page.locator('[data-plane="surface"]').click();
+  await view(page, 'input', 'Spectrum');
+  await view(page, 'system', 'Surface');
   for (const width of [320, 375, 430, 540, 640, 700, 768, 1024, 1280, 1920]) {
     await page.setViewportSize({ width, height: 800 });
     expect(await overflow(page), 'at ' + width).toBeLessThanOrEqual(0);

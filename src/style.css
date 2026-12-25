@@ -27,12 +27,12 @@ svg { display: block; }
 .menu select { padding-inline: 0.4rem; }
 .text-button:has(svg) { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; }
 .text-button svg { width: 1.05rem; }
-.text-button[aria-pressed="true"] { background: var(--chosen); }
-button:disabled { opacity: 0.42; cursor: default; }
-:is(.icon-button, .text-button, .copy, .segments button, .zoom button, .add-tools button, .menu select, .view-menu):hover:not(:disabled, [aria-pressed="true"]) { background: var(--inset); }
+.text-button[aria-pressed="true"] { border-color: var(--edge); background: var(--chosen); }
+:is(button:disabled, button[aria-disabled="true"]) { opacity: 0.42; cursor: default; }
+:is(.icon-button, .text-button, .copy, .segments button, .zoom button, .add-tools button, .menu select, .view-menu):hover:not(:disabled, [aria-disabled="true"], [aria-pressed="true"]) { background: var(--inset); }
 
 /* Main grid. The operators sit in narrow gutters between the panes. */
-main { --gutter: 1.8rem; flex: 1; display: flex; flex-direction: column; gap: 0.4rem; padding: 0.3rem 1rem 0.8rem; min-height: 0; }
+main { --gutter: 2.1rem; flex: 1; display: flex; flex-direction: column; gap: 0.4rem; padding: 0.3rem 1rem 0.8rem; min-height: 0; }
 .entries, .cells { display: grid; grid-template-columns: minmax(0, 1fr) var(--gutter) minmax(0, 1fr) var(--gutter) minmax(0, 1fr); }
 .operator { align-self: center; text-align: center; color: var(--muted); font-size: 1.2rem; user-select: none; }
 
@@ -48,8 +48,8 @@ main { --gutter: 1.8rem; flex: 1; display: flex; flex-direction: column; gap: 0.
 .entries:has(#roots-rows:not([hidden])) .operator { display: grid; place-items: center; height: 3.4rem; }
 .entry-label { position: relative; flex: none; color: var(--muted); font-size: 1.05rem; }
 /* A thin line marks what can be typed in. */
-.entry-field { flex: 1; align-self: stretch; display: flex; flex-direction: column; justify-content: center; min-width: 0; border-bottom: 1px solid var(--stroke); cursor: text; }
-.entry-field:hover { border-color: var(--axis); }
+.entry-field { flex: 1; align-self: stretch; display: flex; flex-direction: column; justify-content: center; min-width: 0; border-bottom: 1px solid var(--edge); cursor: text; }
+.entry-field:hover { border-color: var(--muted); }
 .entry-field:focus-within { border-color: var(--tone); box-shadow: 0 1px var(--tone); }
 /* Fades at the ends show that a long formula goes on. */
 .formula { flex: 1; min-width: 0; padding-block: 0.35rem; overflow-x: auto; overflow-y: hidden; font-size: 1.1rem; scrollbar-width: none; white-space: nowrap; }
@@ -71,13 +71,13 @@ main { --gutter: 1.8rem; flex: 1; display: flex; flex-direction: column; gap: 0.
 
 .segments { display: inline-flex; gap: 2px; }
 .segments button { min-height: 1.6rem; padding: 0 0.6rem; font-size: 0.8rem; font-weight: 500; color: var(--muted); }
-.segments button[aria-pressed="true"] { background: var(--chosen); color: var(--ink); }
+.segments button[aria-pressed="true"] { border-color: var(--edge); background: var(--chosen); color: var(--ink); }
 
 /* Sliders */
 .sliders { display: grid; align-content: start; }
 .slider { display: flex; align-items: center; gap: 0.45rem; min-width: 0; }
 .slider-name { display: inline-flex; align-items: center; gap: 0.25rem; }
-.slider-box { width: 4.6rem; padding: 0.15rem 0.35rem; border: 1px solid var(--stroke); border-radius: 0.25rem; background: var(--page); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+.slider-box { width: 4.6rem; padding: 0.15rem 0.35rem; border: 1px solid var(--edge); border-radius: 0.25rem; background: var(--page); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
 .slider-box[aria-invalid] { border-color: var(--stop); outline-color: var(--stop); }
 .slider-range { flex: 1; min-width: 5rem; height: 1.9rem; margin: 0; accent-color: var(--ink); cursor: ew-resize; }
 
@@ -159,6 +159,10 @@ kbd { padding: 0.05rem 0.3rem; border: 1px solid var(--stroke); border-radius: 0
 @media (max-width: 70rem) {
   .add-tools span { display: none; }
 }
+/* Three titles with their buttons only just fit. */
+@media (min-width: 60.01rem) and (max-width: 70rem) {
+  .copy span { display: none; }
+}
 @media (max-width: 64rem) {
   .whole-surface { top: auto; right: 0.4rem; bottom: 0.2rem; }
 }
@@ -170,7 +174,7 @@ kbd { padding: 0.05rem 0.3rem; border: 1px solid var(--stroke); border-radius: 0
   main[data-editing] .keypad { display: block; position: fixed; z-index: 3; inset: auto 0 var(--keyboard, 0px); box-shadow: 0 -0.2rem 1rem rgb(0 0 0 / 0.2); }
   main[data-editing] { padding-bottom: 9rem; }
   .entry-field { scroll-margin-block: 4rem 9rem; }
-  .entries { grid-template-columns: minmax(0, 1fr) var(--gutter) minmax(0, 1fr); }
+  .entries { --gutter: 2.1rem; grid-template-columns: minmax(0, 1fr) var(--gutter) minmax(0, 1fr); }
   .entry[data-tone="output"] { grid-area: 5 / 1 / span 3 / -1; margin-top: 0.5rem; }
   .entry[data-tone="system"] + .operator { display: none; }
   .row, .row[data-row="plane"] { flex: none; min-height: 0; }
@@ -239,6 +243,10 @@ kbd { padding: 0.05rem 0.3rem; border: 1px solid var(--stroke); border-radius: 0
 }
 @media (max-width: 22rem) {
   .add-tools span { display: none; }
+}
+@media (pointer: coarse) and (min-width: 60.01rem) and (max-width: 70rem) {
+  .entry > header { gap: 0.25rem; }
+  .entry .segments button { padding-inline: 0.4rem; }
 }
 @media (pointer: coarse) and (min-width: 60.01rem), (pointer: coarse) and (max-width: 44rem) {
   .add-tools { top: 0.05rem; right: 3rem; }

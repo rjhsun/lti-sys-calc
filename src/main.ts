@@ -5,7 +5,7 @@ import './views/plots.css';
 import './views/plane.css';
 import './style.css';
 import { convertLatexToMarkup } from 'mathlive';
-import { convertInput } from './entry/convert';
+import { convertInput, withFewestDigits } from './entry/convert';
 import { cleanLatex, mountField } from './entry/field';
 import type { Field } from './entry/field';
 import { entryLatex, entryNumber, entryRoots, timeFormulaLatex, transformLatex } from './entry/format';
@@ -80,11 +80,11 @@ function read(latex: string): Entry {
     throw error;
   }
 }
-function readRoots(): Entry {
+function readRoots(from: Pick<State, 'poles' | 'zeros' | 'gain'>): Entry {
   try {
-    const poles = parseList(state.poles);
-    const zeros = parseList(state.zeros);
-    const gain = parse(state.gain);
+    const poles = parseList(from.poles);
+    const zeros = parseList(from.zeros);
+    const gain = parse(from.gain);
     if (!gain) return { kind: 'error', message: 'Enter a gain.' };
     return { kind: 'roots', poles, zeros, gain };
   } catch (error) {
@@ -93,7 +93,7 @@ function readRoots(): Entry {
   }
 }
 const inputEntry = () => read(state.input);
-const systemEntry = () => state.mode === 'roots' ? readRoots() : read(state.system);
+const systemEntry = () => state.mode === 'roots' ? readRoots(state) : read(state.system);
 const sliderValues = () => new Map(Object.entries(state.values));
 /** The letter in the input decides. An entry without t, s or ω stays in the form it was in. */
 function formOf(input: Entry): InputForm {
@@ -171,8 +171,9 @@ mountKeypad(byId('keypad'), () => active);
 
 const sliders = mountSliders({ input: byId('input-sliders'), system: byId('system-sliders') }, (name, value, done) => {
   finishTyping();
-  state.values[name] = value;
+  // Take the output from before the move first.
   showLive(done);
+  state.values[name] = value;
   changed(done);
 });
 
@@ -198,7 +199,11 @@ function changed(settled = false) {
 /** A drag that pauses with the button down is still one step for undo. */
 let pressed = false;
 for (const [type, down] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false]] as const) {
-  window.addEventListener(type, () => { pressed = down; }, { capture: true, passive: true });
+  window.addEventListener(type, () => {
+    pressed = down;
+    // A slider that comes back to where it began reports no end of its own.
+    if (!down && moving) setTimeout(() => { if (moving && !pressed) showLive(true); });
+  }, { capture: true, passive: true });
 }
 function recordAtRest() {
   if (pressed) recordLater = window.setTimeout(recordAtRest, pause);
@@ -223,6 +228,7 @@ function replace(next: State | null) {
     return;
   }
   clearTimeout(recordLater);
+  endLive();
   typedAt = -Infinity;
   unrecorded = false;
   refit = true;
@@ -483,24 +489,47 @@ function writeSystem(system: Factored, done: boolean) {
 const phone = matchMedia('(max-width: 44rem)');
 let touchedAt = 0;
 let liveEnds = 0;
+/** The output from before a pole or slider began to move. It stays behind the new one for comparison. */
+let past: Side['picture'] | null = null;
+let moving = false;
+function currentOutput(): Side['picture'] {
+  const [input, system] = [inputEntry(), systemEntry()];
+  // Right after typing, the plots can still show the entry from before.
+  if (!typing() || unfinished(input) || unfinished(system)) return shown.output.picture;
+  const values = new Map(sliderNames(input, system).map((each) => [each, state.values[each] ?? remembered.get(each) ?? 1]));
+  return solve({ input, system, values, inputAs: formOf(input) }).output.picture;
+}
+function endLive() {
+  clearTimeout(liveEnds);
+  moving = false;
+  past = null;
+  delete byId('app').dataset.live;
+  schedule();
+}
 window.addEventListener('pointerdown', ({ clientY }) => { touchedAt = clientY; }, { capture: true, passive: true });
 function showLive(done: boolean) {
   const { dataset } = byId('app');
   clearTimeout(liveEnds);
   if (done) {
-    liveEnds = window.setTimeout(() => { delete dataset.live; }, 900);
+    moving = false;
+    liveEnds = window.setTimeout(endLive, 900);
     return;
   }
+  // Repeated arrow keys count as one move. A new press of the mouse starts another.
+  if (!past || (!moving && pressed)) past = currentOutput();
+  moving = true;
   if ('live' in dataset || !phone.matches || plots.classList.contains('has-enlarged')) return;
   const { top, bottom } = cell('time', 'output').box.getBoundingClientRect();
   if (top >= 0 && bottom <= innerHeight) return;
   dataset.live = touchedAt < innerHeight * 0.45 ? 'bottom' : 'top';
 }
-function writeRoots(system: Factored, digits = 4) {
-  state.poles = entryRoots(system.poles.map(({ at }) => at), digits);
-  state.zeros = entryRoots(system.zeros, digits);
-  state.gain = entryNumber(system.gain.re, digits);
-}
+const rootsOf = (system: Factored, digits = 4) => ({
+  poles: entryRoots(system.poles.map(({ at }) => at), digits), zeros: entryRoots(system.zeros, digits), gain: entryNumber(system.gain.re, digits),
+});
+const writeRoots = (system: Factored) => { Object.assign(state, rootsOf(system)); };
+// A change of form is no edit, so these take more digits than a drag where they matter.
+const shortRoots = (system: Factored) => withFewestDigits(system, (digits) => rootsOf(system, digits), readRoots);
+const shortFormula = (system: Factored) => withFewestDigits(system, (digits) => entryLatex(system, digits), read);
 /** The other form of the system, to return to when nothing was edited in between. */
 let kept: { shown: string; state: State } | null = null;
 const rootsText = () => [state.poles, state.zeros, state.gain].join('|');
@@ -515,10 +544,12 @@ function switchMode(mode: State['mode']) {
     const { system: formula, poles, zeros, gain, values } = kept.state;
     state = { ...state, system: formula, poles, zeros, gain, values: { ...values, ...state.values } };
   } else if (system) {
-    // More digits than a drag needs, since this is no edit.
-    if (mode === 'roots') writeRoots(system, 7);
-    else state.system = entryLatex(system, 7);
-  } else if (mode === 'roots') return;
+    if (mode === 'roots') Object.assign(state, shortRoots(system));
+    else state.system = shortFormula(system);
+  } else if (mode === 'roots') {
+    explainLocked();
+    return;
+  }
   else {
     // The formula from before would come back without a word. Stay with the entry that needs attention.
     const broken = (['poles', 'zeros'] as const).find((key) => { try { parseList(state[key]); return false; } catch { return true; } });
@@ -594,6 +625,34 @@ function emptiedNotice(): Notice | null {
   if (state.input || !keptInput()?.input) return null;
   const [name, back] = state.form === 'time' ? ['x(t)', 'Transform'] : ['X(s) or X(ω)', 'Time'];
   return { level: 'stop', text: 'Enter ' + name + ', or press ' + back + ' to go back.' };
+}
+/** Why the tools for poles and zeros do nothing. Null while they work. */
+let locked: string | null = null;
+/** The entries for which somebody asked why. */
+let explained: string | null = null;
+function lockedReason(system: Entry): string {
+  if (system.kind === 'empty') return 'Enter a system first.';
+  if (system.kind === 'error') return 'Correct the system first.';
+  return 'Poles and zeros can be edited only while H(s) is one fraction with real coefficients.';
+}
+/** The buttons can still be pressed, since a finger has no other way to ask for the reason. */
+function showLocked(reason: string | null) {
+  if (locked === reason) return;
+  locked = reason;
+  for (const id of ['mode-roots', 'add-pole', 'add-zero']) {
+    const button = byId(id);
+    const off = reason !== null && !(id === 'mode-roots' && state.mode === 'roots');
+    button.dataset.title ??= button.title;
+    button.title = off ? reason : button.dataset.title;
+    if (off) button.setAttribute('aria-disabled', 'true');
+    else button.removeAttribute('aria-disabled');
+  }
+}
+function explainLocked() {
+  if (!locked) return;
+  explained = entriesText();
+  schedule(true);
+  announce(locked);
 }
 function setAdding(next: typeof adding) {
   adding = next;
@@ -735,8 +794,7 @@ function latexFor(tone: Tone): string | null {
   if (tone === 'input') return fields.input.value || null;
   if (state.mode === 'formula') return fields.system.value || null;
   const system = systemFactored(systemEntry(), sliderValues());
-  // One digit less than the list of roots has, so that 4 does not come out as 4.000001.
-  return system && entryLatex(system, 6);
+  return system && shortFormula(system);
 }
 for (const tone of tones) {
   const button = byId<HTMLButtonElement>('copy-' + tone);
@@ -844,6 +902,12 @@ function refresh() {
       const notice = refusedNotice(refused);
       solution.input = { ...solution.input, notices: [...solution.input.notices.filter(({ fix }) => fix !== notice.fix), notice] };
     }
+    const reason = systemFactored(system, values) ? null : lockedReason(system);
+    if (explained !== entriesText()) explained = null;
+    // An entry with an error already says what to correct.
+    if (explained && reason && system.kind === 'formula') {
+      solution.system = { ...solution.system, notices: [...solution.system.notices, { level: 'caution', text: reason }] };
+    }
     clearTimeout(settleLater);
     if (waiting) settleLater = window.setTimeout(settle, pause);
     const doubtful = tones.some((tone) => solution[tone].notices.some(({ level }) => level !== 'good'));
@@ -873,13 +937,10 @@ function refresh() {
     showNotices('output', solution.output.notices);
     showOutputFormula(solution.output);
     announceResult();
-    const editable = systemFactored(system, sliderValues()) !== null;
     byId<HTMLButtonElement>('copy-input').disabled = !state.input;
-    byId<HTMLButtonElement>('copy-system').disabled = state.mode === 'roots' ? !editable : !state.system;
-    byId('mode-roots').toggleAttribute('disabled', state.mode === 'formula' && !editable);
-    byId('add-pole').toggleAttribute('disabled', !editable);
-    byId('add-zero').toggleAttribute('disabled', !editable);
-    if (!editable && adding) setAdding(null);
+    byId<HTMLButtonElement>('copy-system').disabled = state.mode === 'roots' ? reason !== null : !state.system;
+    showLocked(reason);
+    if (reason && adding) setAdding(null);
   }
   const half = held || unfinished(input) || unfinished(system);
   if (!half) lastGood.solution = solution;
@@ -922,18 +983,19 @@ function draw() {
   const open = (row: string) => !plots.querySelector('[data-row="' + row + '"]')!.classList.contains('folded');
   tones.forEach((tone, i) => {
     const { picture } = shown[tone];
+    const before = tone === 'output' ? past : null;
     if (open('time') && present('time', tone, picture.time) && !isMissing(picture.time)) {
-      timePlots[i].update({ view: picture.time, window: time, cursor: timeCursor, parts: parts && tone === 'output' });
+      timePlots[i].update({ view: picture.time, window: time, cursor: timeCursor, parts: parts && tone === 'output', past: before && !isMissing(before.time) ? before.time : null });
     }
     if (open('frequency') && present('frequency', tone, picture.spectrum, tone !== 'output' || !isMissing(picture.time)) && !isMissing(picture.spectrum)) {
-      frequencyPlots[i].update({ view: picture.spectrum, window: omega, scale, quantity, cursor: probe });
+      frequencyPlots[i].update({ view: picture.spectrum, window: omega, scale, quantity, cursor: probe, past: before && !isMissing(before.spectrum) ? before.spectrum : null });
     }
     if (tone !== 'system' && signalMode === 'spectrum') return;
     if (open('plane') && present('plane', tone, picture.plane, tone !== 'output' || !isMissing(picture.time)) && !isMissing(picture.plane)) {
       if (tone === 'system' && planeMode === 'surface') {
         surface.update({ view: picture.plane, limit, probe, vectors, whole: byId<HTMLInputElement>('whole-surface').checked });
       } else {
-        const editable = tone === 'system' && !byId('add-pole').hasAttribute('disabled');
+        const editable = tone === 'system' && !locked;
         planes[i].update({ view: picture.plane, limit, probe, vectors, editable, adding: editable ? adding : null });
       }
     }
@@ -977,6 +1039,10 @@ byId('fit-all').addEventListener('click', () => { for (const kind of ['time', 'f
 byId('add-pole').addEventListener('click', (event) => startAdding('pole', event.detail === 0));
 byId('add-zero').addEventListener('click', (event) => startAdding('zero', event.detail === 0));
 function startAdding(kind: 'pole' | 'zero', byKeyboard: boolean) {
+  if (locked) {
+    explainLocked();
+    return;
+  }
   setAdding(adding === kind ? null : kind);
   // The lower part of the map can lie below the screen.
   if (adding) mapHost.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });

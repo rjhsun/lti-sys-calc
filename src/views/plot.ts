@@ -550,6 +550,8 @@ export interface Frame {
   /** The strip above the plot area. */
   strip(content: StripContent): string;
   announce(range: Interval, now: number | null, words: string): void;
+  /** Adds what the curve looks like to the name of the plot. */
+  describe(words: string): void;
 }
 
 export function mountFrame(host: HTMLElement, { name, tone, kind, gestures }: FrameOptions, repaint: () => void): Frame {
@@ -560,7 +562,8 @@ export function mountFrame(host: HTMLElement, { name, tone, kind, gestures }: Fr
   element.dataset.kind = kind;
   element.tabIndex = 0;
   element.setAttribute('role', 'slider');
-  element.setAttribute('aria-label', name + (kind === 'time' ? ', time cursor' : ', frequency probe'));
+  const label = name + (kind === 'time' ? ', time cursor' : ', frequency probe');
+  element.setAttribute('aria-label', label);
   element.setAttribute('aria-description', 'Arrow keys move the ' + (kind === 'time' ? 'cursor' : 'probe') + '. Shift moves it farther. '
     + 'Home and End go to the ends. ' + (kind === 'time' ? '' : 'On the log scale, ') + 'Page Up and Page Down move the range. Plus and minus zoom.');
   element.setAttribute('aria-valuemin', '0');
@@ -621,6 +624,10 @@ export function mountFrame(host: HTMLElement, { name, tone, kind, gestures }: Fr
       element.setAttribute('aria-valuenow', String(now ?? (lo + hi) / 2));
       element.setAttribute('aria-valuetext', words);
     },
+    describe(words) {
+      const next = label + '. ' + words;
+      if (element.getAttribute('aria-label') !== next) element.setAttribute('aria-label', next);
+    },
   };
 }
 
@@ -666,8 +673,11 @@ export function axesMarkup({ width, height }: Area, options: {
     if (inside(u, width)) axes += segment(u, 0, u, height);
   }
 
+  // A number at the left end makes way for one at the foot of the other axis.
+  const crowded = y.some(({ value }) => inside(toY(value), height) && toY(value) > height - 6);
   const numbers = x.map(({ value, label }) => ({ u: toU(value), label, half: textWidth(label) / 2 }))
-    .filter(({ u }) => inside(u, width)).sort((a, b) => b.u - a.u);
+    .filter(({ u }) => inside(u, width)).sort((a, b) => b.u - a.u)
+    .map((each) => crowded ? { ...each, u: Math.max(each.u, each.half) } : each);
   const nameEnd = width + inset.right - 4;
   const nameStart = nameEnd - textWidth(xName) - 5;
   const blocked = numbers.filter(({ u, half }) => u + half > nameStart).length;

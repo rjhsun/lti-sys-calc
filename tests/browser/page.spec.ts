@@ -120,7 +120,7 @@ test('a constant is an impulse once the input is a transform', async ({ page }) 
 });
 
 test('an input without a short transform stays, and can make room for X(s)', async ({ page }) => {
-  await open(page, link({ input: 'e^{-t^2}', system: '\\frac{1}{s+1}' }));
+  await open(page, link({ input: 'te^{-t^2}', system: '\\frac{1}{s+1}' }));
   await inputAs(page, 'Transform').click();
   await expect(page.locator('#input-notices')).toContainText('No short formula found for X(s)');
   await expect(inputAs(page, 'Time')).toHaveAttribute('aria-pressed', 'true');
@@ -139,7 +139,7 @@ test('an input without a short transform stays, and can make room for X(s)', asy
   await expect(page.locator('#input-notices')).toContainText('press Time to go back');
   await inputAs(page, 'Time').click();
   // The editor adds braces of its own.
-  expect((await inputLatex(page)).replace('^{2}', '^2')).toBe('e^{-t^2}');
+  expect((await inputLatex(page)).replace('^{2}', '^2')).toBe('te^{-t^2}');
 });
 
 test('an input that cannot convert says why', async ({ page }) => {
@@ -423,6 +423,76 @@ for (const [width, height] of [[1280, 720], [1440, 900]]) {
     await expect(keypad).toBeVisible({ visible: shown });
   });
 }
+
+const pastCurve = (page: Page, row: string, tone = 'output') => page.locator('[data-row="' + row + '"] .cell[data-tone="' + tone + '"] .plot-past');
+
+test('the old output stays behind the new one while a pole moves', async ({ page }) => {
+  await open(page, link({ system: '\\frac{4}{s^2+s+4}' }));
+  const line = page.locator('[data-row="time"] .cell[data-tone="output"] .plot-data > .plot-line');
+  const before = await line.getAttribute('d');
+  const map = page.locator('[data-row="plane"] .cell[data-tone="system"] .cell-plot');
+  await map.scrollIntoViewIfNeeded();
+  const at = (await map.getByRole('button', { name: /pole/i }).first().boundingBox())!;
+  const [x, y] = [at.x + at.width / 2, at.y + at.height / 2];
+  await expect(page.locator('.plot-past')).toHaveCount(0);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 4, y, { steps: 3 });
+  await expect(pastCurve(page, 'time')).toHaveCount(1);
+  await expect(pastCurve(page, 'frequency')).toHaveCount(1);
+  // Only the output keeps its old curve.
+  await expect(page.locator('.plot-past')).toHaveCount(2);
+  await expect(line).not.toHaveAttribute('d', before!);
+  // The old curve holds still while the pole goes on.
+  await page.mouse.move(x - 7, y, { steps: 3 });
+  await page.waitForTimeout(1000);
+  await expect(pastCurve(page, 'time')).toHaveCount(1);
+  await page.mouse.up();
+  await expect(page.locator('.plot-past')).toHaveCount(0);
+});
+
+test('the old output goes away after a slider returns to where it began', async ({ page }) => {
+  await open(page, link({ system: '\\frac{a}{s+a}', values: { a: 3 } }));
+  const slider = page.getByRole('slider', { name: 'a', exact: true });
+  await slider.scrollIntoViewIfNeeded();
+  const box = (await slider.boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width * 0.5, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.8, y, { steps: 4 });
+  await expect(pastCurve(page, 'time')).toHaveCount(1);
+  await page.mouse.move(box.x + box.width * 0.5, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.locator('.plot-past')).toHaveCount(0);
+  // Without a change event, only the release ends the move.
+  await slider.dispatchEvent('pointerdown');
+  await slider.evaluate((range: HTMLInputElement) => { range.value = '700'; range.dispatchEvent(new Event('input')); });
+  await expect(pastCurve(page, 'time')).toHaveCount(1);
+  await slider.dispatchEvent('pointerup');
+  await expect(page.locator('.plot-past')).toHaveCount(0);
+});
+
+test('the old output shows lines, impulses and phase, and undo removes it', async ({ page }) => {
+  await open(page, link({ input: '\\cos\\left(2t\\right)', system: '\\frac{a}{s+a}', values: { a: 3 } }));
+  const move = (name: string, value: string) => page.getByRole('slider', { name, exact: true })
+    .evaluate((range: HTMLInputElement, to) => { range.value = to; range.dispatchEvent(new Event('input')); }, value);
+  await move('a', '900');
+  await expect(pastCurve(page, 'frequency').locator('.plot-stem')).toHaveCount(1);
+  await page.locator('[data-quantity="phase"]').click();
+  await expect(pastCurve(page, 'frequency').locator('.plot-stem')).toHaveCount(1);
+  await page.getByRole('slider', { name: 'a', exact: true }).dispatchEvent('change');
+  await expect(page.locator('.plot-past')).toHaveCount(0);
+  await move('a', '100');
+  await expect(pastCurve(page, 'time')).toHaveCount(1);
+  await page.locator('#undo').click();
+  await expect(page.locator('.plot-past')).toHaveCount(0, { timeout: 400 });
+  await enter(page, 'input-field', 'u(t)');
+  await enter(page, 'system-field', 's/(s+a)');
+  await expect(pastCurve(page, 'time')).toHaveCount(0);
+  await enter(page, 'input-field', 'd(t)');
+  await move('a', '200');
+  await expect(pastCurve(page, 'time').locator('.plot-head')).toHaveCount(1);
+});
 
 test('undo takes back one action when a slider moves right after typing', async ({ page }) => {
   await open(page, link({ system: '\\frac{a}{s+a}', values: { a: 1 } }));
@@ -734,6 +804,98 @@ test('the input and the output switch to 3D spectra and back', async ({ page }) 
   await expect(cell('input').getByRole('group', { name: /X\(s\)/ })).toBeVisible();
   await expect(cell('input').locator('.view-angles')).toBeHidden();
   expect(problems).toEqual([]);
+});
+
+test('known transform pairs convert both ways', async ({ page }) => {
+  const problems = await open(page);
+  for (const [typed, partner, back] of [
+    ['sinc(t)', 'rect', 'sinc'], ['e^(-t^2)', '\\sqrt{\\pi}', 'e^{-t^{2}}'], ['1/(1+t^2)', '\\pi', '\\frac{1}{t^{2}+1}'],
+  ]) {
+    await enter(page, 'input-field', typed);
+    await page.click('#input-transform');
+    await expect.poll(() => inputLatex(page)).toContain(partner);
+    const there = await inputLatex(page);
+    await expect(page.locator('#input-notices')).not.toContainText('No short formula');
+    // A link holds no memory of the entry before, so this conversion starts from the transform alone.
+    await page.goto('about:blank');
+    await page.goto('./#x=' + encodeURIComponent(there) + '&h=1');
+    await page.locator('body.ready').waitFor();
+    expect(await inputLatex(page)).toBe(there);
+    await page.click('#input-time');
+    await expect.poll(() => inputLatex(page)).toContain(back);
+  }
+  expect(problems).toEqual([]);
+});
+
+test('locked tools for poles and zeros say why', async ({ page }) => {
+  const problems = await open(page);
+  await enter(page, 'system-field', 'rect(w)');
+  const notices = page.locator('#system-notices');
+  const reason = 'Poles and zeros can be edited only while H(s) is one fraction with real coefficients.';
+  for (const id of ['#mode-roots', '#add-pole', '#add-zero']) {
+    await expect(page.locator(id)).toBeDisabled();
+    await expect(page.locator(id)).toHaveAttribute('title', reason);
+  }
+  await expect(notices).not.toContainText(reason);
+  await page.locator('#mode-roots').focus();
+  await page.keyboard.press('Enter');
+  await expect(notices).toContainText(reason);
+  await expect(page.locator('#mode-formula')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#add-pole').click({ force: true });
+  await expect(page.locator('#add-pole')).toHaveAttribute('aria-pressed', 'false');
+  await enter(page, 'system-field', '4/(s^2+s+4)');
+  await expect(notices).not.toContainText(reason);
+  await expect(page.locator('#add-pole')).toBeEnabled();
+  await expect(page.locator('#add-pole')).toHaveAttribute('title', /Click, then place/);
+  await page.locator('#mode-roots').click();
+  await expect(page.locator('#poles-field')).toContainText('1.9365');
+  expect(problems).toEqual([]);
+});
+
+test('time plots say what they show', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('[data-row="time"] .cell[data-tone="output"] [role="slider"]')).toHaveAttribute('aria-label', /^y\(t\), time cursor\. Shown from .* s\. Highest 1\.\d+ at .* s, lowest 0 at .* s, last [\d.]+\.$/);
+});
+
+test('fields and chosen buttons stand out from the page', async ({ page }) => {
+  await open(page);
+  for (const theme of ['light', 'dark']) {
+    await page.locator('#theme').selectOption(theme);
+    const ratios = await page.evaluate(() => {
+      const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+      const light = (color: string) => {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((n) => n / 255 <= 0.04045 ? n / 255 / 12.92 : ((n / 255 + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const back = light(getComputedStyle(document.documentElement).backgroundColor);
+      const style = (id: string) => getComputedStyle(document.getElementById(id)!);
+      return [style('system-field').borderBottomColor, style('mode-formula').borderTopColor].map((color) => {
+        const line = light(color);
+        return (Math.max(line, back) + 0.05) / (Math.min(line, back) + 0.05);
+      });
+    });
+    for (const ratio of ratios) expect(ratio, theme).toBeGreaterThan(3);
+  }
+});
+
+test('titles, buttons and arrows keep apart at every width', async ({ page }) => {
+  await open(page);
+  for (const width of [768, 961, 975, 1024, 1100, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const { over, arrows } = await page.evaluate(() => ({
+      over: [...document.querySelectorAll('.entry')].map((entry) => entry.querySelector('.copy')!.getBoundingClientRect().right - entry.getBoundingClientRect().right),
+      arrows: [...document.querySelectorAll('.entries .operator')].filter((arrow) => arrow.getClientRects().length).map((arrow) => {
+        const range = document.createRange();
+        range.selectNodeContents(arrow);
+        const middle = range.getBoundingClientRect();
+        return Math.min(middle.left - arrow.previousElementSibling!.getBoundingClientRect().right, arrow.nextElementSibling!.getBoundingClientRect().left - middle.right);
+      }),
+    }));
+    expect(Math.max(...over), String(width)).toBeLessThanOrEqual(0.5);
+    expect(Math.min(...arrows), String(width)).toBeGreaterThan(5);
+  }
 });
 
 test('impulses in 3D fill each plot and name their size', async ({ page, isMobile }) => {

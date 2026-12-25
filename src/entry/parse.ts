@@ -138,6 +138,8 @@ class Parser {
   }
 
   private missing() {
+    const comma = this.strayComma();
+    if (comma) return comma;
     const before = this.tokens[this.at - 1];
     if (before === '+' || before === '-') return 'Something is missing after the ' + (before === '-' ? '−' : '+') + '.';
     if (before === '(' || before === '[') return 'The parentheses are empty.';
@@ -155,7 +157,7 @@ class Parser {
     if (this.accept('{')) {
       if (this.accept('}')) throw new EntryError(whenEmpty);
       const inside = this.enclosed();
-      if (!this.accept('}')) throw new EntryError(this.decimalComma() ?? 'This part is not finished.');
+      if (!this.accept('}')) throw new EntryError(this.strayComma() ?? 'This part is not finished.');
       return inside;
     }
     const token = this.peek();
@@ -168,9 +170,9 @@ class Parser {
   }
 
   /** Some languages write 0,5. */
-  decimalComma() {
-    const between = this.peek() === ',' && [this.peek(-1), this.peek(1)].every((token) => /^\d$/.test(token ?? ''));
-    return between ? 'Use a point for decimals.' : null;
+  strayComma() {
+    if (this.peek() !== ',') return null;
+    return [this.peek(-1), this.peek(1)].every((token) => /^\d$/.test(token ?? '')) ? 'Use a point for decimals.' : 'Take out the comma.';
   }
 
   /** How many plain bars wait for their partner. */
@@ -191,7 +193,7 @@ class Parser {
     if (this.peek() === close) throw new EntryError('The parentheses are empty.');
     const inside = this.enclosed();
     // The editor shows an open parenthesis as closed while typing.
-    if (!this.accept(close) && !this.accept('.') && !this.done) throw new EntryError(this.decimalComma() ?? 'A parenthesis is not closed.');
+    if (!this.accept(close) && !this.accept('.') && !this.done) throw new EntryError(this.strayComma() ?? 'A parenthesis is not closed.');
     return inside;
   }
 
@@ -345,7 +347,7 @@ export function parse(latex: string): Node | null {
   if (parser.done) return null;
   const node = parser.sum();
   if (!parser.done) {
-    throw new EntryError(parser.decimalComma() ?? (parser.peek() === ')' ? 'There is an extra closing parenthesis.' : 'Something here cannot be read.'));
+    throw new EntryError(parser.strayComma() ?? (parser.peek() === ')' ? 'There is an extra closing parenthesis.' : 'Something here cannot be read.'));
   }
   if (hasChoice(node)) throw new EntryError('± works only in a list of poles or zeros.');
   return node;

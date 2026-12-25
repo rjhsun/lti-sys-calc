@@ -104,3 +104,10 @@ test('U and H of t are steps, and a decimal comma is named', () => {
   expect(parse('U(s+1)')).not.toEqual(parse('u(s+1)'));
   for (const latex of ['0,5', '\\frac{1}{s+0,5}', '(s+0,5)']) expect(() => parse(latex)).toThrow('Use a point for decimals.');
 });
+
+describe('commas', () => {
+  test.each(['u(t),', ',u(t)', 'u(t,1)', '\\frac{1,}{s}'])('asks to take one out of %s', (latex) => {
+    expect(() => parse(latex)).toThrow('Take out the comma.');
+  });
+  test('knows a decimal comma', () => { expect(() => parse('0,5')).toThrow('Use a point for decimals.'); });
+});

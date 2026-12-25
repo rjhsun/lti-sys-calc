@@ -564,11 +564,14 @@ function filteredPlane(input: Picture['plane'], pieces: readonly Factored[], sys
 // Entries in ω
 
 /** Values at −ω are the conjugates of those at ω when the time function is real. */
-function isMirrored(at: Curve, range: number): boolean {
+function isMirrored(e: Expr, at: Curve, range: number): boolean {
   let size = 0;
   let gap = 0;
-  for (let i = 0; i < 24; i += 1) {
-    const omega = range * 1.7 ** (i - 16) * (1 + 0.013 * i);
+  const steps = breaksOf(e, -5 * range, 5 * range).slice(0, 200);
+  // A narrow band can sit between places that are spread evenly.
+  const inside = [...steps.slice(1).map((step, i) => steps[i] + 0.41 * (step - steps[i])),
+    ...landmarks(e).slice(0, 200).flatMap(({ at: place, size: wide }) => [place + 0.31 * wide, place - 0.37 * wide])];
+  for (const omega of [...Array.from({ length: 24 }, (_, i) => range * 1.7 ** (i - 16) * (1 + 0.013 * i)), ...inside]) {
     const [up, down] = [at(omega), at(-omega)];
     if (!finite(up) || !finite(down)) continue;
     size = Math.max(size, magnitude(up));
@@ -670,7 +673,7 @@ export function fromFrequency(node: Node, values: Values, role: 'input' | 'syste
   let fit: NumericSide['fit'];
   try {
     const found = inverse(smooth);
-    const isReal = isMirrored(value, typical) && linesMirrored(lines);
+    const isReal = isMirrored(smooth, value, typical) && linesMirrored(lines);
     const forever = swing(lines);
     const curve: Curve = lines.length ? (t) => add(found.at(t), forever(t)) : found.at;
     const slowest = Math.min(...lines.map(({ omega }) => Math.abs(omega)).filter((omega) => omega > 0));

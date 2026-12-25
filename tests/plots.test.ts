@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { decibelNeed, finiteRange, logTicks, phaseRange, sameOmega, stepTicks } from '../src/views/frequency';
 import { dragWindow, draw, dropSlivers, extent, fitRange, placeLabel, principal, refine, runaway, sample, unwrap, zoomWindow } from '../src/views/plot';
 import type { Curve, Samples } from '../src/views/plot';
+import { timeSummary } from '../src/views/time';
 
 const width = 300;
 const height = 100;
@@ -286,5 +287,16 @@ describe('labels', () => {
   it('stays away where curves coincide', () => {
     const flat = trace(() => 0).drawing;
     expect(placeLabel('from input', flat, [flat], [], width, height, undefined)).toBeNull();
+  });
+});
+
+describe('timeSummary', () => {
+  const samples = (y: number[]): Samples => ({ u: y.map((_, i) => i * 10), y, cuts: [] });
+  it('names the extremes and the end', () => {
+    expect(timeSummary(samples([0, 0, 1.5, 1, 1]), [], [-1, 3], 40, false)).toBe('Shown from −1 to 3 s. Highest 1.5 at 1 s, lowest 0 at −1 s, last 1.');
+  });
+  it('is short for a constant and names impulses', () => {
+    const impulse = { t: 0, weight: { re: 1, im: 0 }, order: 0 };
+    expect(timeSummary(samples([0, 0, 0]), [impulse], [0, 2], 20, false)).toBe('Shown from 0 to 2 s. Constant at 0. Impulse at 0 s.');
   });
 });

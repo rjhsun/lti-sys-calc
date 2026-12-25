@@ -34,6 +34,10 @@
 .plot .plot-from-both { --tone: var(--muted); }
 .plot :is(.plot-jump, .plot-rim) { stroke-dasharray: none; }
 
+/* The output from before a drag */
+.plot .plot-past { opacity: 0.42; }
+.plot .plot-past :is(.plot-line, .plot-stem) { stroke-width: 2; }
+
 /* A halo keeps labels readable where they cross a line. */
 .plot .plot-note { paint-order: stroke; stroke: var(--figure); stroke-width: 3px; stroke-linejoin: round; }
 .plot .plot-name-input { fill: var(--input-text); }

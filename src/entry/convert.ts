@@ -1,10 +1,14 @@
 /** Rewrites the input from a time function to a transform and back. */
 import { subtract, magnitude } from '../math/complex';
-import { solve } from '../math/solve';
+import type { Complex } from '../math/complex';
+import type { Factored } from '../math/rational';
+import { solve, systemFactored } from '../math/solve';
 import { isMissing } from '../model';
 import type { Entry, InputForm, Side, Solution, TimeView } from '../model';
 import { linesEntry, timeFormulaLatex, transformEntry } from './format';
+import { partnerLatex } from './pairs';
 import { EntryError, parse } from './parse';
+import type { Node } from './parse';
 
 const through: Entry = { kind: 'formula', node: { kind: 'number', value: 1 } };
 
@@ -35,15 +39,16 @@ function sameSignal(a: TimeView, b: TimeView, [lo, hi]: readonly [number, number
 }
 
 /** Ways to write the signal in the other form, best first. */
-function writings({ timeFormula, transform, picture: { spectrum } }: Side, to: InputForm): ((digits: number) => string | null)[] {
+function writings({ domain, timeFormula, transform, picture: { spectrum } }: Side, to: InputForm, node: Node, values: ReadonlyMap<string, number>): ((digits: number) => string | null)[] {
+  const pair = (digits: number) => domain === 'time' || domain === 'omega' ? partnerLatex(node, values, domain, digits) : null;
   // A spectrum with nothing between its lines is a sum of everlasting tones.
   const lines = !isMissing(spectrum) && !spectrum.at ? spectrum.lines(Infinity) : null;
   if (to === 'transform') {
-    if (transform) return [(digits) => transformEntry(transform, 's', digits), (digits) => transformEntry(transform, 'jω', digits)];
-    return lines ? [(digits) => linesEntry(lines, digits)] : [];
+    if (transform) return [(digits) => transformEntry(transform, 's', digits), pair, (digits) => transformEntry(transform, 'jω', digits)];
+    return lines ? [(digits) => linesEntry(lines, digits)] : [pair];
   }
   if (timeFormula) return [(digits) => timeFormulaLatex(timeFormula, digits)];
-  if (!lines || lines.length > 12) return [];
+  if (!lines || lines.length > 12) return [pair];
   const everlasting = lines.map(({ omega, weight }) => ({ c: weight, n: 0, a: { re: 0, im: omega }, source: 'input' as const }));
   return [(digits) => timeFormulaLatex({ everlasting, switched: [] }, digits)];
 }
@@ -54,8 +59,9 @@ function writings({ timeFormula, transform, picture: { spectrum } }: Side, to: I
  */
 export function convertInput(latex: string, from: InputForm, to: InputForm, values: ReadonlyMap<string, number>): string | null {
   const before = solved(latex, from, values);
-  if (!before || isMissing(before.input.picture.time)) return null;
-  for (const write of writings(before.input, to)) {
+  const node = before && parse(latex);
+  if (!node || isMissing(before.input.picture.time)) return null;
+  for (const write of writings(before.input, to, node, values)) {
     for (const digits of [6, 9, 12]) {
       const text = write(digits);
       const after = text && solved(text, to, new Map());
@@ -66,4 +72,29 @@ export function convertInput(latex: string, from: InputForm, to: InputForm, valu
     }
   }
   return null;
+}
+
+/** True when no plot could show the difference. */
+function sameSystem(a: Factored, b: Factored): boolean {
+  const near = (x: number, y: number, part: number) => Math.abs(x - y) <= part * Math.abs(x);
+  const sameRoots = (list: readonly Complex[], others: readonly Complex[]) => {
+    const left = [...others];
+    return list.length === others.length && list.every((root) => {
+      const found = left.findIndex((other) => magnitude(subtract(root, other)) <= 2e-5 * magnitude(root) && near(root.im, other.im, 1e-3));
+      if (found >= 0) left.splice(found, 1);
+      return found >= 0;
+    });
+  };
+  const places = ({ poles }: Factored) => poles.map(({ at }) => at);
+  return near(a.gain.re, b.gain.re, 2e-5) && near(a.delay, b.delay, 2e-5) && sameRoots(a.zeros, b.zeros) && sameRoots(places(a), places(b));
+}
+
+/** Writes a system with the fewest digits that keep it the same. */
+export function withFewestDigits<T>(system: Factored, write: (digits: number) => T, read: (written: T) => Entry): T {
+  for (const digits of [4, 5, 6]) {
+    const written = write(digits);
+    const again = systemFactored(read(written), new Map());
+    if (again && sameSystem(system, again)) return written;
+  }
+  return write(7);
 }

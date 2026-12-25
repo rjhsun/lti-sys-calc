@@ -101,6 +101,8 @@ describe('expressions in t', () => {
       expect(() => inTime(latex), latex).toThrow(EntryError);
     }
     expect(() => domainOf(parse('st')!)).toThrow('Use one variable. This entry mixes t and s.');
+    expect(() => domainOf(parse('\\cos(\\omega t)')!)).toThrow('This entry mixes t and ω. Type w0 for a fixed frequency.');
+    expect(domainOf(parse('\\cos(\\omega_0t)')!)).toBe('time');
   });
 });
 

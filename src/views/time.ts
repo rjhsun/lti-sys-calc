@@ -13,6 +13,8 @@ export interface TimeState {
   window: Interval;
   cursor: number | null;
   parts: boolean;
+  /** The signal from before a drag, drawn faintly behind. */
+  past: TimeView | null;
 }
 
 export interface TimeOptions {
@@ -31,7 +33,7 @@ interface CurveSpec {
 
 const partLabels = { input: 'from input', system: 'from system', both: 'from both' } as const;
 
-function curvesOf({ view, parts }: TimeState): CurveSpec[] {
+function curvesOf({ view, parts }: Pick<TimeState, 'view' | 'parts'>): CurveSpec[] {
   const curves: CurveSpec[] = [];
   if (parts) {
     for (const { source, at } of view.parts) {
@@ -166,6 +168,32 @@ function runawayMarkup(samples: Samples, away: NonNullable<ReturnType<typeof run
   return text(samples.u[exit] + (right ? -8 : 8), outside(exit) > 0 ? 11 : height - 4, 'reaches ' + numberText(away.peak, 2), 'plot-note', right ? 'end' : 'start');
 }
 
+/** The shape of the curve in words. */
+export function timeSummary({ u, y }: Samples, impulses: readonly Impulse[], [lo, hi]: Interval, width: number, complex: boolean): string {
+  const step = (hi - lo) / width;
+  const place = (t: number) => numberText(Math.abs(t) < step ? 0 : t, digitsFor(t, step));
+  let [least, most, last] = [-1, -1, -1];
+  for (let i = 0; i < y.length; i += 1) {
+    if (Number.isNaN(y[i])) continue;
+    // A later point has to be clearly higher or lower, so that ripples do not count.
+    const slack = 1e-6 * Math.max(Math.abs(y[i]), most < 0 ? 0 : Math.abs(y[most]), least < 0 ? 0 : Math.abs(y[least]));
+    if (most < 0 || y[i] > y[most] + slack) most = i;
+    if (least < 0 || y[i] < y[least] - slack) least = i;
+    last = i;
+  }
+  const facts = [(complex ? 'Real part shown from ' : 'Shown from ') + place(lo) + ' to ' + place(hi) + ' s.'];
+  if (last < 0) facts.push('No values.');
+  else if (most === least) facts.push('Constant at ' + numberText(y[last]) + '.');
+  else {
+    const at = (i: number) => numberText(y[i]) + ' at ' + place(lo + u[i] * step) + ' s';
+    facts.push('Highest ' + at(most) + ', lowest ' + at(least) + ', last ' + numberText(y[last]) + '.');
+  }
+  const times = [...new Set(impulses.map(({ t }) => place(t)))];
+  if (times.length > 3) facts.push(times.length + ' impulses.');
+  else if (times.length) facts.push((times.length > 1 ? 'Impulses' : 'Impulse') + ' at ' + times.join(' and ') + ' s.');
+  return facts.join(' ');
+}
+
 export function mountTimePlot(host: HTMLElement, { name, tone, onCursor, onWindow }: TimeOptions): { update(state: TimeState): void } {
   let state: TimeState | null = null;
   /** The window last asked for, which the page may not have sent back yet. */
@@ -232,23 +260,29 @@ export function mountTimePlot(host: HTMLElement, { name, tone, onCursor, onWindo
     const { view, window: [lo, hi] } = shown;
     const perPixel = (hi - lo) / area.width;
     const toU = (t: number) => (t - lo) / perPixel;
-    const stops = view.breaks(lo, hi).map(toU);
-    const curves = curvesOf(shown).map((curve) => {
-      const f: Curve = (u) => curve.of(lo + u * perPixel);
-      return { ...curve, f, samples: sample(f, area.width, stops) };
-    });
+    const sampled = (from: Pick<TimeState, 'view' | 'parts'>) => {
+      const stops = from.view.breaks(lo, hi).map(toU);
+      return curvesOf(from).map((curve) => {
+        const f: Curve = (u) => curve.of(lo + u * perPixel);
+        return { ...curve, f, samples: sample(f, area.width, stops) };
+      });
+    };
+    const curves = sampled(shown);
     const main = curves[curves.length - 1];
+    const past = shown.past ? sampled({ view: shown.past, parts: false }) : [];
+    // A signal that ran away would flatten the new one.
+    const compared = past.length && !runaway(past[past.length - 1].samples, area.width) ? past.map(({ samples }) => samples) : [];
     const impulses = view.impulses.filter(({ t }) => t >= lo && t <= hi);
     const fit = (): [Interval, ReturnType<typeof runaway>] => {
       const pick = (shares: boolean) => curves.filter(({ key }) => (key !== 're' && key !== 'im') === shares).map(({ samples }) => samples);
-      const [least, most] = wantedRange(pick(false), pick(true), impulses);
+      const [least, most] = wantedRange(pick(false), [...pick(true), ...compared], impulses);
       const away = runaway(main.samples, area.width);
       return [fitRange(away ? [Math.max(least, -away.limit), Math.min(most, away.limit)] : [least, most], range), away];
     };
     // The first samples give a scale that is good enough to find the bends. The rest of the samples settle it.
     const [[least, most]] = fit();
     const margin = 0.3 * (most - least);
-    for (const curve of curves) {
+    for (const curve of [...curves, ...past]) {
       curve.samples = refine(curve.samples, curve.f, { pixel: (most - least) / area.height, within: [least - margin, most + margin] });
     }
     const [settled, away] = fit();
@@ -257,7 +291,14 @@ export function mountTimePlot(host: HTMLElement, { name, tone, onCursor, onWindo
     const toY = (y: number) => (high - y) / (high - low) * area.height;
     const drawings = curves.map(({ samples }): Drawing => draw(samples, toY, area.width, area.height));
     const arrows = impulseMarkup(impulses, drawings[drawings.length - 1], area, toU, toY);
-    frame.put('data', curves.map((curve, i) => drawingMarkup(drawings[i], curve.className)).join('') + arrows.marks);
+    frame.describe(timeSummary(main.samples, impulses, [lo, hi], area.width, view.complex));
+    let behind = '';
+    if (shown.past) {
+      const before = past.map(({ samples }) => draw(samples, toY, area.width, area.height));
+      behind = '<g class="plot-past">' + past.map((curve, i) => drawingMarkup(before[i], curve.className)).join('')
+        + impulseMarkup(shown.past.impulses, before[before.length - 1], area, toU, toY).marks + '</g>';
+    }
+    frame.put('data', behind + curves.map((curve, i) => drawingMarkup(drawings[i], curve.className)).join('') + arrows.marks);
     let notes = arrows.labels;
     if (away) notes += runawayMarkup(main.samples, away, settled, area);
     const taken: Spot[] = [];
@@ -316,7 +357,7 @@ export function mountTimePlot(host: HTMLElement, { name, tone, onCursor, onWindo
   return {
     update(next) {
       const before = state;
-      stale ||= !before || before.view !== next.view || before.parts !== next.parts
+      stale ||= !before || before.view !== next.view || before.parts !== next.parts || before.past !== next.past
         || before.window[0] !== next.window[0] || before.window[1] !== next.window[1];
       latest = next.window;
       if (!stale && before?.cursor === next.cursor) return;

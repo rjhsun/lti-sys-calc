@@ -5,6 +5,8 @@
   --figure: light-dark(#fff, #1a1d22);
   --inset: light-dark(#f1f3f6, #262a31);
   --chosen: light-dark(#e2e5ea, #383e48);
+  /* Marks what can be typed in or is switched on. At least 3 to 1 against the page. */
+  --edge: light-dark(#858c97, #7a8494);
   --ink: light-dark(#111318, #eceff4);
   --muted: light-dark(#515760, #aab3c0);
   --accent: light-dark(#0047d6, #92b7ff);

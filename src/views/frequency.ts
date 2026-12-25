@@ -16,6 +16,8 @@ export interface FrequencyState {
   scale: 'log' | 'linear';
   quantity: 'magnitude' | 'phase';
   cursor: number | null;
+  /** The spectrum from before a drag, drawn faintly behind. */
+  past: SpectrumView | null;
 }
 
 export interface FrequencyOptions {
@@ -149,6 +151,8 @@ interface Sketch {
   lines: readonly SpectralLine[];
   /** Pixels where the curve goes to infinity. */
   poles: number[];
+  /** The highest level in dB, or −∞. */
+  peak: number;
   need: DecibelNeed | null;
 }
 
@@ -202,7 +206,7 @@ function phaseCurve(at: (omega: number) => Complex, axis: Axis, approximate: boo
   };
 }
 
-function sketch({ view, window: [lo, hi], scale, quantity }: FrequencyState, { width }: Area): Sketch {
+function sketch({ view, window: [lo, hi], scale, quantity }: FrequencyState, { width }: Area, past: Sketch | null): Sketch {
   const axis = makeAxis({ window: [lo, hi], scale }, width);
   const from = scale === 'linear' ? -hi : lo;
   const visible = (omega: number) => omega <= hi * (1 + 1e-9) && (omega >= from * (1 - 1e-9) || omega === 0);
@@ -221,6 +225,7 @@ function sketch({ view, window: [lo, hi], scale, quantity }: FrequencyState, { w
   let samples: Samples | null = null;
   let poles: number[] = [];
   let need: DecibelNeed | null = null;
+  let peak = -Infinity;
   if (at) {
     f = quantity === 'phase' ? phaseCurve(at, axis, view.approximate, width)
       : scale === 'log' ? (u) => decibels(at(axis.omegaAt(u))) : (u) => magnitude(at(axis.omegaAt(u)));
@@ -232,12 +237,13 @@ function sketch({ view, window: [lo, hi], scale, quantity }: FrequencyState, { w
   if (quantity === 'magnitude' && scale === 'log') {
     const levels = lines.map(({ weight }) => decibels(weight)).filter(Number.isFinite);
     const density = samples && finiteRange(samples, poles, levels, width, true);
-    const peak = Math.max(density?.[1] ?? -Infinity, ...levels);
+    peak = Math.max(density?.[1] ?? -Infinity, ...levels);
     // Stems need some length above the bottom.
     const low = Math.min(density?.[0] ?? Infinity, ...levels.filter((level) => level > peak - 60).map((level) => level - 20));
-    need = decibelNeed(peak > -Infinity ? [low, peak] : null);
+    // Keep the top of the old curve in view, unless it is far above the new one.
+    need = decibelNeed(peak > -Infinity ? [low, Math.max(peak, Math.min(past?.peak ?? peak, peak + 20))] : null);
   }
-  return { axis, f, samples, stops, lines, poles, need };
+  return { axis, f, samples, stops, lines, poles, peak, need };
 }
 
 
@@ -264,6 +270,29 @@ function stemMarkup(stems: readonly Stem[], base: number, { width, height }: Are
     tips += '<circle class="plot-tip" cx="' + u.toFixed(1) + '" cy="' + v.toFixed(1) + '" r="' + radius.toFixed(1) + '"/>';
   }
   return path('plot-stem', d) + tips;
+}
+
+function stemsOf(lines: readonly SpectralLine[], axis: Axis, shown: FrequencyState): Stem[] {
+  return lines.map((line): Stem => ({ omega: line.omega, u: axis.toU(line.omega), value: stemValue(line, shown) })).filter(({ value }) => !Number.isNaN(value));
+}
+
+/** The curve and lines from before a drag, on the scale of the new ones. */
+function pastMarkup({ axis, f, samples, lines }: Sketch, shown: FrequencyState, area: Area, [low, high]: Interval, toY: (y: number) => number, base: number, now: Samples | null): string {
+  let curve = samples;
+  if (curve && f) {
+    const pixel = (high - low) / area.height;
+    if (shown.quantity === 'phase') {
+      const linear = shown.scale === 'linear';
+      const anchor = linear ? area.width / 2 : 0;
+      curve = dropSlivers(unwrap(refine(curve, f, { pixel, within: [-Infinity, Infinity], turn: fullTurn }), fullTurn, anchor, linear), 3);
+      // Both curves count full turns from their own start, so bring them side by side.
+      const start = ({ u, y }: Samples) => y.find((value, i) => u[i] >= anchor && !Number.isNaN(value)) ?? 0;
+      const turns = now ? fullTurn * Math.round((start(now) - start(curve)) / fullTurn) : 0;
+      if (turns) curve = { ...curve, y: curve.y.map((value) => value + turns), cuts: curve.cuts.map((cut) => ({ ...cut, exact: cut.exact + turns })) };
+    } else curve = refine(curve, f, { pixel, within: [low - 0.3 * (high - low), high + 0.3 * (high - low)] });
+  }
+  return '<g class="plot-past">' + (curve ? drawingMarkup(draw(curve, toY, area.width, area.height), 'plot-main') : '')
+    + stemMarkup(stemsOf(lines, axis, shown), base, area, toY) + '</g>';
 }
 
 /** Marks for poles on the jω axis. Neighbors that would touch share one. */
@@ -352,6 +381,7 @@ export function mountFrequencyPlot(host: HTMLElement, { name, tone, onCursor, on
   let started: Interval = latest;
   let held: Interval | null = null;
   let draft: Sketch | null = null;
+  let past: Sketch | null = null;
   let scene: Scene | null = null;
   /** The ω that the probe would take, while the mouse is close enough to the curve to pick it up. */
   let ghost: number | null = null;
@@ -465,8 +495,7 @@ export function mountFrequencyPlot(host: HTMLElement, { name, tone, onCursor, on
   function paintCurves(shown: FrequencyState, area: Area, { axis, f, samples, stops, lines, poles, need }: Sketch, tall: number) {
     const { scale, quantity, view } = shown;
     const linear = scale === 'linear';
-    const stems = lines.map((line): Stem => ({ omega: line.omega, u: axis.toU(line.omega), value: stemValue(line, shown) }))
-      .filter(({ value }) => !Number.isNaN(value));
+    const stems = stemsOf(lines, axis, shown);
     const anchor = linear ? area.width / 2 : 0;
     let curve = samples;
     let range: Interval;
@@ -482,10 +511,14 @@ export function mountFrequencyPlot(host: HTMLElement, { name, tone, onCursor, on
         Math.max(0.07, 6.3 / Math.max(20, area.height - 12.6)));
       if (stems.length) range = [Math.min(range[0], ...angles.map((value) => value - 10), -10), Math.max(range[1], ...angles.map((value) => value + 10), 10)];
     } else if (linear) {
+      const pastLevels = past ? stemsOf(past.lines, axis, shown).map(({ value }) => value) : [];
+      const pastDensity = past?.samples && finiteRange(past.samples, past.poles, pastLevels, area.width, false);
+      const pastSize = Math.max(0, pastDensity?.[1] ?? 0, ...pastLevels);
       const fit = (): Interval => {
         const levels = stems.map(({ value }) => value);
         const density = curve && finiteRange(curve, poles, levels, area.width, false);
-        return [0, fitRange([0, Math.max(density?.[1] ?? 0, ...levels)], held)[1]];
+        const most = Math.max(density?.[1] ?? 0, ...levels);
+        return [0, fitRange([0, Math.max(most, Math.min(pastSize, 4 * most))], held)[1]];
       };
       // The first samples give a scale that is good enough to find the bends. The rest of the samples settle it.
       const [, most] = fit();
@@ -499,7 +532,7 @@ export function mountFrequencyPlot(host: HTMLElement, { name, tone, onCursor, on
     const toY = (y: number) => (high - y) / (high - low) * area.height;
     const drawing = curve && draw(curve, toY, area.width, area.height);
     const base = quantity === 'magnitude' && !linear ? area.height : toY(0);
-    frame.put('data', (drawing ? drawingMarkup(drawing, 'plot-main') : '') + stemMarkup(stems, base, area, toY));
+    frame.put('data', (past ? pastMarkup(past, shown, area, range, toY, base, curve) : '') + (drawing ? drawingMarkup(drawing, 'plot-main') : '') + stemMarkup(stems, base, area, toY));
 
     let notes = '';
     if (drawing && curve && quantity === 'phase') notes += turningNote(curve, drawing, area);
@@ -600,7 +633,8 @@ export function mountFrequencyPlot(host: HTMLElement, { name, tone, onCursor, on
     dirty: false,
     prepare() {
       const area = frame.area();
-      draft = state && area ? sketch(state, area) : null;
+      past = state?.past && area ? sketch({ ...state, view: state.past }, area, null) : null;
+      draft = state && area ? sketch(state, area, past) : null;
     },
     need: () => frame.area() ? draft?.need ?? null : null,
     paint(tall) {
@@ -617,7 +651,7 @@ export function mountFrequencyPlot(host: HTMLElement, { name, tone, onCursor, on
     update(next) {
       const before = state;
       latest = next.window;
-      plot.dirty ||= !before || before.view !== next.view || before.scale !== next.scale || before.quantity !== next.quantity
+      plot.dirty ||= !before || before.view !== next.view || before.past !== next.past || before.scale !== next.scale || before.quantity !== next.quantity
         || before.window[0] !== next.window[0] || before.window[1] !== next.window[1];
       if (!plot.dirty && before?.cursor === next.cursor) return;
       state = next;

@@ -41,7 +41,10 @@ const divisionByZero = () => new EntryError('This divides by zero.');
 export function domainOf(node: Node): Domain | null {
   const names = namesIn(node);
   const present = ['t', 's', omega].filter((name) => names.has(name)).map((name) => name === omega ? 'ω' : name);
-  if (present.length > 1) throw new EntryError('Use one variable. This entry mixes ' + present.join(' and ') + '.');
+  if (present.length > 1) {
+    const mixed = 'This entry mixes ' + present.join(' and ') + '.';
+    throw new EntryError(present.join() === 't,ω' ? mixed + ' Type w0 for a fixed frequency.' : 'Use one variable. ' + mixed);
+  }
   return present[0] === 't' ? 'time' : present[0] === 's' ? 's' : present[0] ? 'omega' : null;
 }
 

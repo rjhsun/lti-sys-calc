@@ -31,10 +31,10 @@
 .plane-view[data-large] text { font-size: 13px; }
 .plane-view[data-large] :is(.plane-name, .plane-bubble) { font-size: 15px; }
 
-.plane-roc { fill: var(--tone-tint); opacity: 0.75; }
+/* Where the transform converges */
+.plane-roc { fill: none; stroke: var(--tone); stroke-width: 1; opacity: 0.32; }
 .plane-grid, .plane-axis, .plane-edge, .plane-vector, .plane-angle { fill: none; }
-.plane-grid { stroke: var(--grid); }
-.plane-view canvas:not([hidden]) ~ .plane-marks .plane-grid { stroke: var(--axis); opacity: 0.16; }
+.plane-grid { display: none; }
 .plane-axis { stroke: var(--axis); }
 .plane-omega[data-inside="true"] { stroke: var(--ink); stroke-width: 1.5; }
 .plane-omega[data-inside="false"] { stroke-dasharray: 5 4; }
@@ -78,7 +78,7 @@
 
 /* Marks of the surface */
 .surface-stem { fill: none; stroke: var(--mark); stroke-width: 1.3; }
-.surface-curve { fill: none; stroke: var(--tone); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+.surface-curve { fill: none; stroke: var(--tone); stroke-width: 2.8; stroke-linejoin: round; stroke-linecap: round; }
 .surface-curve[data-inside="false"] { stroke: var(--muted); stroke-dasharray: 5 4; }
 .surface-curve-halo { fill: none; stroke: var(--figure); stroke-width: 5.5; stroke-linejoin: round; stroke-linecap: round; opacity: 0.85; }
 .surface-drop { fill: none; stroke: var(--ink); stroke-width: 1.2; stroke-dasharray: 3 3; }
@@ -94,7 +94,7 @@
 .spectrum-axis-head { fill: var(--axis); }
 .spectrum-tick { stroke: var(--muted); }
 .spectrum-fill { fill: var(--tone); fill-opacity: 0.15; }
-.spectrum-curve { stroke: var(--tone); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.spectrum-curve { stroke: var(--tone); stroke-width: 2.8; stroke-linejoin: round; stroke-linecap: round; }
 .spectrum-stem { stroke: var(--tone); stroke-width: 2; }
 .spectrum-stem[data-chosen="true"] { stroke-width: 3.4; }
 .spectrum-head { fill: var(--tone); }

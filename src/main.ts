@@ -447,6 +447,7 @@ function switchMode(mode: State['mode']) {
 }
 function setAdding(next: typeof adding) {
   adding = next;
+  byId('move-tool').setAttribute('aria-pressed', String(next === null));
   byId('add-pole').setAttribute('aria-pressed', String(next === 'pole'));
   byId('add-zero').setAttribute('aria-pressed', String(next === 'zero'));
   schedule();
@@ -733,9 +734,15 @@ choices('signals', (value) => {
   }
 });
 for (const id of ['show-parts', 'show-vectors', 'whole-surface']) byId(id).addEventListener('change', () => schedule());
+byId('move-tool').addEventListener('click', () => setAdding(null));
+byId('fit-all').addEventListener('click', () => { for (const kind of ['time', 'frequency', 'plane']) zoom(kind, 'fit'); });
 byId('add-pole').addEventListener('click', (event) => startAdding('pole', event.detail === 0));
 byId('add-zero').addEventListener('click', (event) => startAdding('zero', event.detail === 0));
 function startAdding(kind: 'pole' | 'zero', byKeyboard: boolean) {
+  // The toolbar is always in reach, so the system map can be folded away or behind an enlarged plot.
+  const { box } = cell('plane', 'system');
+  if (plots.classList.contains('has-enlarged') && !box.classList.contains('enlarged')) setEnlarged(null);
+  if (box.closest('.row.folded')) box.closest('.row')!.querySelector<HTMLButtonElement>('.fold')!.click();
   if (planeMode === 'surface') plots.querySelector<HTMLButtonElement>('[data-plane="map"]')!.click();
   setAdding(adding === kind ? null : kind);
   // On a phone the system map can lie below the screen.

@@ -14,19 +14,20 @@
 .plot.plot-dragging { cursor: grabbing; }
 
 .plot :is(.plot-guide, .plot-axis) { vector-effect: non-scaling-stroke; }
-.plot .plot-guide { stroke: var(--grid); stroke-linecap: butt; shape-rendering: crispEdges; }
+/* An open sheet has no grid. The cursor reads values. */
+.plot .plot-guide { display: none; }
 .plot .plot-axis { stroke: var(--axis); stroke-linecap: butt; shape-rendering: crispEdges; opacity: 0.6; }
 .plot .plot-axis-name { font-style: italic; }
 
-.plot :is(.plot-line, .plot-stem) { stroke: var(--tone); stroke-width: 2; }
+.plot :is(.plot-line, .plot-stem) { stroke: var(--tone); stroke-width: 2.8; }
 .plot .plot-jump { stroke: var(--tone); stroke-width: 1; opacity: 0.6; }
 .plot .plot-band { fill: var(--tone); fill-opacity: 0.3; }
 .plot .plot-rim { stroke: var(--tone); stroke-width: 1; opacity: 0.75; }
 .plot :is(.plot-head, .plot-tip) { fill: var(--tone); stroke: none; }
 
 .plot .plot-imaginary { stroke-dasharray: 5 4; }
-.plot .plot-imaginary:is(.plot-line) { stroke-width: 1.5; stroke-linecap: butt; }
-.plot .plot-part { stroke-width: 1.4; }
+.plot .plot-imaginary:is(.plot-line) { stroke-width: 2; stroke-linecap: butt; }
+.plot .plot-part { stroke-width: 1.8; }
 /* Dashes tell the shares apart without color. */
 .plot .plot-from-input { --tone: var(--input); stroke-dasharray: 6 3.5; stroke-linecap: butt; }
 .plot .plot-from-system { --tone: var(--system); }

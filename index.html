@@ -19,12 +19,11 @@
       LTISysCalc
     </h1>
     <div class="bar-actions">
-      <button type="button" class="icon-button" id="undo" aria-label="Undo" title="Undo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4.500 11.500 9 16M5 11.500h9.500a4.500 4.500 0 0 1 0 9H12"/></svg></button>
-      <button type="button" class="icon-button" id="redo" aria-label="Redo" title="Redo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 7 4.500 4.500L15 16M19 11.500H9.500a4.500 4.500 0 0 0 0 9H12"/></svg></button>
       <label class="menu"><span class="screen-reader">Examples</span><select id="examples"><option value="">Examples</option></select></label>
-      <button type="button" class="text-button" id="keypad-toggle" aria-pressed="false" aria-controls="keypad">Keypad</button>
       <button type="button" class="text-button" id="share">Copy link</button>
       <button type="button" class="text-button" id="help">Help</button>
+      <button type="button" class="icon-button" id="undo" aria-label="Undo" title="Undo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4.500 11.500 9 16M5 11.500h9.500a4.500 4.500 0 0 1 0 9H12"/></svg></button>
+      <button type="button" class="icon-button" id="redo" aria-label="Redo" title="Redo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 7 4.500 4.500L15 16M19 11.500H9.500a4.500 4.500 0 0 0 0 9H12"/></svg></button>
       <label class="menu"><span class="screen-reader">Theme</span>
         <select id="theme"><option value="system">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select>
       </label>
@@ -39,7 +38,7 @@
         <div class="entry-row"><span class="entry-label" id="input-label"></span><div class="entry-field" id="input-field"></div></div>
         <ul class="notices" id="input-notices"></ul>
       </section>
-      <span class="operator" aria-hidden="true">∗</span>
+      <span class="operator" aria-hidden="true">→</span>
       <section class="entry" data-tone="system" aria-labelledby="system-title">
         <header>
           <h2 id="system-title">System</h2>
@@ -56,7 +55,7 @@
         </div>
         <ul class="notices" id="system-notices"></ul>
       </section>
-      <span class="operator" aria-hidden="true">=</span>
+      <span class="operator" aria-hidden="true">→</span>
       <section class="entry" data-tone="output" aria-labelledby="output-title">
         <header>
           <h2 id="output-title">Output</h2>
@@ -121,10 +120,6 @@
         <header class="row-bar">
           <h2 id="plane-title"><button type="button" class="fold" aria-expanded="true">s‑plane</button></h2>
           <div class="row-tools">
-            <div class="add-roots" role="group" aria-label="Add to the system">
-              <button type="button" id="add-pole" aria-pressed="false" title="Click, then place it on the system map">Add pole ×</button>
-              <button type="button" id="add-zero" aria-pressed="false" title="Click, then place it on the system map">Add zero ○</button>
-            </div>
             <label class="check" title="Draw a line from each pole and zero to the marked frequency"><input type="checkbox" id="show-vectors"> Vectors to jω</label>
             <div class="view-choice"><span aria-hidden="true">Input, output</span>
               <div class="segments" role="group" aria-label="Input and output view">
@@ -163,6 +158,14 @@
         </div>
       </section>
     </div>
+    <div class="toolbar" role="group" aria-label="Tools">
+      <button type="button" id="move-tool" aria-pressed="true" title="Drag poles, zeros and plots"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 4 12 8-6 1.500L9 19z"/></svg>Move</button>
+      <button type="button" id="add-pole" aria-pressed="false" aria-label="Add pole" title="Click, then place it on the system map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>Pole</button>
+      <button type="button" id="add-zero" aria-pressed="false" aria-label="Add zero" title="Click, then place it on the system map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5a7 7 0 1 0 .1 0"/></svg>Zero</button>
+      <span class="toolbar-line"></span>
+      <button type="button" id="keypad-toggle" aria-pressed="false" aria-controls="keypad"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM7 10h.1M12 10h.1M17 10h.1M8 14h8"/></svg>Keypad</button>
+      <button type="button" id="fit-all" title="Fit all plots"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>Fit all</button>
+    </div>
     <noscript><p class="no-script">Turn on JavaScript to use the calculator.</p></noscript>
   </main>
 
@@ -200,14 +203,15 @@
         <h3>Plots</h3>
         <ul>
           <li>Drag a pole or zero of the system. The formula follows.</li>
-          <li>Press Add pole or Add zero, then click the system map to place it.</li>
+          <li>Look for hatching where a transform converges. That is often, but not always, the right half plane.</li>
+          <li>Press Pole or Zero, then click the system map to place it.</li>
           <li>Click a pole or zero, then press Remove or <kbd>Delete</kbd>.</li>
           <li>Drag a time plot sideways to pan. Drag the surface or a 3D spectrum to turn it.</li>
           <li>Press Spectrum to see the input and the output along jω in 3D.</li>
           <li>Press <kbd>Ctrl</kbd> <kbd>Z</kbd> to undo and <kbd>Ctrl</kbd> <kbd>Y</kbd> to redo.</li>
           <li>Point at a time plot to read all three signals at once.</li>
           <li>Click a frequency plot to set the frequency that the s‑plane marks.</li>
-          <li>Hold <kbd>Ctrl</kbd> and scroll to zoom. Press Fit to see everything again.</li>
+          <li>Hold <kbd>Ctrl</kbd> and scroll to zoom. Press Fit all to see everything again.</li>
           <li>Use the corner button to enlarge a plot. <kbd>Esc</kbd> closes it.</li>
           <li>Use the arrow keys on a selected plot. Add <kbd>Shift</kbd> for larger steps.</li>
           <li>Press <kbd>+</kbd> and <kbd>−</kbd> to zoom a selected plot.</li>

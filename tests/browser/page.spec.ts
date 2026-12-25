@@ -269,6 +269,48 @@ test('folding the row of an enlarged plot brings the others back', async ({ page
   await expect(page.locator('.cell:visible')).toHaveCount(6);
 });
 
+test('the toolbar places a pole on a system map that is folded away or behind another plot', async ({ page }) => {
+  await open(page);
+  const map = page.locator('[data-row="plane"] .cell[data-tone="system"]');
+  await page.locator('#plane-title button').click();
+  await expect(map).toBeHidden();
+  await page.locator('#add-pole').click();
+  await expect(map).toBeVisible();
+  await expect(page.locator('#move-tool')).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('#move-tool').click();
+  await expect(page.locator('#add-pole')).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: 'Enlarge y(t)' }).click();
+  await expect(map).toBeHidden();
+  await page.locator('#add-zero').click();
+  await expect(map).toBeVisible();
+  await expect(page.locator('#add-zero')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('each map hatches its own region of convergence', async ({ page }) => {
+  await open(page, link({ input: 'e^{-\\left|t\\right|}', system: '\\frac{1}{s+3}' }));
+  const span = (tone: string) => page.locator('[data-row="plane"] .cell[data-tone="' + tone + '"]').evaluate((cell) => {
+    const [hatch, axis, all] = ['.plane-roc', '.plane-omega', '.plane-marks'].map((name) => cell.querySelector(name)!.getBoundingClientRect());
+    return { left: hatch.left - axis.left, right: hatch.right - axis.left, end: all.right - axis.left, height: all.height };
+  });
+  // The input converges in a strip about jω, the system from −3 to the right.
+  const [input, system] = [await span('input'), await span('system')];
+  expect(input.left).toBeLessThan(-3);
+  expect(input.right).toBeCloseTo(-input.left, -0.5);
+  // A map with more height has a larger scale.
+  expect(system.left / system.height / (input.left / input.height)).toBeCloseTo(3, 0);
+  expect(Math.abs(system.right - system.end)).toBeLessThan(2);
+});
+
+test('Fit all undoes the zoom of every row', async ({ page }) => {
+  await open(page);
+  const labels = () => page.locator('.row [data-tone="system"] svg text').allTextContents();
+  const before = await labels();
+  for (const row of ['time', 'frequency', 'plane']) await page.locator('[data-row="' + row + '"] [data-zoom="out"]').click();
+  await expect.poll(labels).not.toEqual(before);
+  await page.locator('#fit-all').click();
+  await expect.poll(labels).toEqual(before);
+});
+
 test('Add pole lets go when the system can no longer be edited', async ({ page }) => {
   await open(page);
   await page.locator('#add-pole').click();

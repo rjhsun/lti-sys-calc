@@ -3,7 +3,7 @@ import { magnitude, multiply, polar, real, scale, subtract } from '../src/math/c
 import type { Complex } from '../src/math/complex';
 import { factor, fromRoots, one, valueAt } from '../src/math/rational';
 import type { PlaneView } from '../src/model';
-import { readColor } from '../src/views/plane-paint';
+import { hatch, readColor } from '../src/views/plane-paint';
 import { heightOf, Relief, steepness, traceContours } from '../src/views/plane-relief';
 import {
   axisShare, besideLine, converges, countText, crosses, endlessZeros, fitLimit, frameOf, hiddenMarks, marksOf, nearestIndex, niceStep,
@@ -189,6 +189,24 @@ describe('high ground', () => {
   test('leaves ordinary systems as they were', () => {
     expect(new Relief(viewFrom([], pair(-250, 1000)), 1400, extent, 4000).soft).toBeCloseTo(20 / Math.LN10, 6);
   });
+});
+
+describe('hatch', () => {
+  const lines = (path: string) => path.split('M').slice(1).map((line) => line.split(/[L ]/).map(Number));
+  test('fills a strip and stays inside it', () => {
+    const drawn = lines(hatch(40, 130, 200));
+    expect(drawn.length).toBeGreaterThan(20);
+    for (const [x1, y1, x2, y2] of drawn) {
+      expect(Math.min(x1, x2)).toBeGreaterThanOrEqual(40);
+      expect(Math.max(x1, x2)).toBeLessThanOrEqual(130);
+      expect(Math.min(y1, y2)).toBeGreaterThanOrEqual(0);
+      expect(Math.max(y1, y2)).toBeLessThanOrEqual(200);
+      expect(x1 + y1).toBeCloseTo(x2 + y2, 6);
+    }
+    expect(Math.min(...drawn.map((line) => line[0]))).toBe(40);
+    expect(Math.max(...drawn.map((line) => line[2]))).toBe(130);
+  });
+  test('is empty without a region', () => { expect(hatch(130, 130, 200)).toBe(''); });
 });
 
 describe('contours', () => {

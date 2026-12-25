@@ -47,6 +47,16 @@ export function textAt(x: number, y: number, text: string, name: string, anchor:
 }
 export const lineAt = (x1: number, y1: number, x2: number, y2: number) => 'M' + px(x1) + ' ' + px(y1) + 'L' + px(x2) + ' ' + px(y2);
 
+/** Slanted lines that fill a strip from top to bottom. They keep their distance on the screen at any zoom. */
+export function hatch(from: number, to: number, height: number, gap = 11): string {
+  let path = '';
+  for (let sum = Math.ceil(from / gap) * gap; sum < to + height; sum += gap) {
+    const [left, right] = [Math.max(from, sum - height), Math.min(to, sum)];
+    if (right > left) path += lineAt(left, sum - left, right, sum - right);
+  }
+  return path;
+}
+
 /**
  * A cross or a ring around the origin of its own group. Marks of the input are hollow and those of the system are solid,
  * so that the origin does not rest on color alone. Both looks meet where the two share a root.

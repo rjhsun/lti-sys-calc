@@ -4,9 +4,9 @@ import type { Tick } from '../entry/format';
 import { magnitude } from '../math/complex';
 import type { Complex } from '../math/complex';
 import type { PlaneView, Tone } from '../model';
-import { css, fitCanvas, lineAt, luminance, mix, pack, px, readPaints, symbolOf, textAt, watchTheme } from './plane-paint';
+import { css, fitCanvas, hatch, lineAt, px, readPaints, symbolOf, textAt, watchTheme } from './plane-paint';
 import type { Paints } from './plane-paint';
-import { heightOf, Relief, traceContours } from './plane-relief';
+import { Relief, traceContours } from './plane-relief';
 import {
   axisShare, besideLine, boxAround, conjugate, converges, countText, endlessZeros, fitLimit, frameOf, hiddenMarks, isReal, marksOf, near,
   nearestIndex, niceStep, planeSummary, Room, snapTo,
@@ -85,7 +85,6 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
   const menu = box.querySelector<HTMLElement>('.plane-menu')!;
   const spoken = box.querySelector<HTMLElement>('.screen-reader')!;
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
-  const scratch = document.createElement('canvas');
 
   let state: PlaneState | null = null;
   let marks: Mark[] = [];
@@ -179,7 +178,7 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
   const large = () => Math.min(frame.width, frame.height) >= 380;
   const arm = () => Math.max(4.5, Math.min(7.5, Math.min(frame.width, frame.height) / 46));
 
-  /** |H(s)| as a soft tint with a line for each 10 dB, only for the system. */
+  /** |H(s)| as a line for each 10 dB, only for the system. */
   function drawField(view: PlaneView, fine = false) {
     const shown = options.tone === 'system' && view.at !== null;
     canvas.hidden = !shown;
@@ -200,41 +199,32 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
     const step = Math.max(2, Math.sqrt(width * height / (moving ? 18000 : 60000)));
     const columns = Math.ceil(width / step) + 1;
     const rows = Math.ceil(height / step) + 1;
-    const { paper, tone } = paints;
-    // Dark paper needs more color for the same effect.
-    const [most, curve] = luminance(paper) > luminance(tone) ? [0.5, 1.35] : [0.58, 1.05];
-    const shades = Uint32Array.from({ length: 256 }, (_, i) => pack(mix(paper, tone, 0.02 + most * (i / 255) ** curve)));
     const values = new Float32Array(columns * rows);
-    const image = new ImageData(columns, rows);
-    const pixels = new Uint32Array(image.data.buffer);
     for (let j = 0; j < rows; j += 1) {
       const v = (y0 - j * step) / reach;
       for (let i = 0; i < columns; i += 1) {
-        const db = relief.level((i * step - x0) / reach, v, 1e-6);
-        values[j * columns + i] = db;
-        pixels[j * columns + i] = shades[Math.round(255 * heightOf(db, relief.soft))];
+        values[j * columns + i] = relief.level((i * step - x0) / reach, v, 1e-6);
       }
     }
-    [scratch.width, scratch.height] = [columns, rows];
-    scratch.getContext('2d')!.putImageData(image, 0, 0);
-    const context = fitCanvas(canvas, width, height);
-    context.imageSmoothingQuality = 'high';
-    context.drawImage(scratch, -step / 2, -step / 2, columns * step, rows * step);
-    context.beginPath();
+    const lines = new Path2D();
     traceContours(values, columns, rows, relief.reference, (x1, y1, x2, y2) => {
-      context.moveTo(x1 * step, y1 * step);
-      context.lineTo(x2 * step, y2 * step);
+      lines.moveTo(x1 * step, y1 * step);
+      lines.lineTo(x2 * step, y2 * step);
     });
-    context.strokeStyle = css(tone, 0.4);
+    const context = fitCanvas(canvas, width, height);
     context.lineWidth = 1;
-    context.stroke();
-    // Where the transform does not converge, keep the lightness and drop the color.
-    context.globalCompositeOperation = 'saturation';
-    context.fillStyle = 'gray';
+    // The lines lose their color where the transform does not converge.
     const [from, to] = rocSpan(view);
-    if (from > 0) context.fillRect(0, 0, from, height);
-    if (to < width) context.fillRect(to, 0, width - to, height);
-    context.globalCompositeOperation = 'source-over';
+    for (const [left, right, color] of [[0, from, paints.quiet], [from, to, paints.tone], [to, width, paints.quiet]] as const) {
+      if (right <= left) continue;
+      context.save();
+      context.beginPath();
+      context.rect(left, 0, right - left, height);
+      context.clip();
+      context.strokeStyle = css(color, 0.5);
+      context.stroke(lines);
+      context.restore();
+    }
   }
 
   /** The region of convergence in pixels, cut to the picture. */
@@ -248,7 +238,7 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
     const { width, height, limit, scale, x0, y0 } = frame;
     const [from, to] = rocSpan(view);
     let html = '';
-    if (to > from && canvas.hidden) html += '<rect class="plane-roc" x="' + px(from) + '" width="' + px(to - from) + '" height="' + px(height) + '"/>';
+    if (to > from) html += '<path class="plane-roc" d="' + hatch(from, to, height) + '"/>';
     const sigmas = axisTicks((16 - x0) / scale, (width - 26 - x0) / scale, width < 240 ? 3 : 5).filter(({ value }) => value);
     const omegas = axisTicks((22 - y0) / scale, (y0 - 22) / scale, height < 180 ? 3 : 5).filter(({ value }) => value);
     html += '<path class="plane-grid" d="' + gridLines(sigmas, omegas) + '"/>';

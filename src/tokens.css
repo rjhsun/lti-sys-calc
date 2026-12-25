@@ -1,9 +1,10 @@
 /* Blue is the input, violet is the system and orange is the output, everywhere. */
 :root {
   color-scheme: light dark;
-  --page: light-dark(#f5f7fa, #14171c);
-  --figure: light-dark(#fff, #1a1e25);
-  --inset: light-dark(#eef1f6, #222731);
+  --page: light-dark(#fff, #1a1d22);
+  --figure: light-dark(#fff, #1a1d22);
+  --inset: light-dark(#f1f3f6, #262a31);
+  --chosen: light-dark(#e2e5ea, #383e48);
   --ink: light-dark(#111318, #eceff4);
   --muted: light-dark(#515760, #aab3c0);
   --accent: light-dark(#0047d6, #92b7ff);

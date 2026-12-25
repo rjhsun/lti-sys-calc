@@ -554,7 +554,18 @@ test('Pole and Zero stand on the system map and let go with it', async ({ page }
   await expect(pole).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('views change with buttons in a wide window and with a menu in a small one', async ({ page }) => {
+test('a tablet on its side has menus too', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'A mouse gets buttons in a wide window.');
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await open(page);
+  for (const tone of ['input', 'system', 'output']) {
+    await expect(planeCell(page, tone).getByRole('combobox')).toBeVisible();
+    await expect(planeCell(page, tone).locator('.view-tools .segments')).toBeHidden();
+  }
+});
+
+test('views change with buttons in a wide window and with a menu in a small one', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'Touch screens always get the menu.');
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
   const [input, system, output] = ['input', 'system', 'output'].map((tone) => planeCell(page, tone));
@@ -722,6 +733,37 @@ test('the input and the output switch to 3D spectra and back', async ({ page }) 
   await view(page, 'input', 'Map');
   await expect(cell('input').getByRole('group', { name: /X\(s\)/ })).toBeVisible();
   await expect(cell('input').locator('.view-angles')).toBeHidden();
+  expect(problems).toEqual([]);
+});
+
+test('impulses in 3D fill each plot and name their size', async ({ page, isMobile }) => {
+  const problems = await open(page);
+  await view(page, 'input', 'Spectrum');
+  const size = (tone: string) => planeCell(page, tone).locator('.spectrum-size');
+  const long = (tone: string) => planeCell(page, tone).locator('.spectrum-stem').last().evaluate((stem) => (stem as SVGPathElement).getTotalLength());
+  // The average of u(t) is an arrow of a good length, and not a stub beside the tall curve.
+  await expect(size('input')).toHaveText('0.5 · 2πδ');
+  await expect.poll(() => long('input')).toBeGreaterThan(20);
+  await enter(page, 'input-field', 'cos(5t)');
+  await enter(page, 'system-field', '0.001/(s+1)');
+  await expect(size('input')).toHaveText('0.5 · 2πδ');
+  await expect(size('output')).toHaveText(/^98\.1 μ · 2πδ$/);
+  await expect.poll(() => long('output')).toBeGreaterThan(20);
+  if (isMobile) return;
+  // Buttons and labels keep apart, also where an arrow points down at them.
+  await enter(page, 'input-field', 'square(2t)');
+  await enter(page, 'system-field', '5/(s+5)');
+  await expect(size('output')).toContainText('0.591');
+  for (const [width, height] of [[1280, 800], [1000, 700], [1600, 900]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(200);
+    for (const tone of ['input', 'output']) {
+      const label = (await size(tone).boundingBox())!;
+      const buttons = (await planeCell(page, tone).locator('.view-angles').boundingBox())!;
+      const apart = label.x > buttons.x + buttons.width || label.x + label.width < buttons.x || label.y + label.height < buttons.y + 3;
+      expect(apart, tone + ' at ' + width).toBe(true);
+    }
+  }
   expect(problems).toEqual([]);
 });
 

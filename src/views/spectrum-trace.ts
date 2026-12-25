@@ -81,15 +81,18 @@ interface Rough {
   points: Point[];
   stops: ReadonlySet<number>;
   lines: readonly SpectralLine[];
-  /** The largest value worth showing. Zero when there is nothing. */
+  /** The largest value of the curve worth showing. Zero when there is no curve. */
   size: number;
+  /** The largest impulse. Impulses are areas, so they get a scale of their own. */
+  impulse: number;
 }
 
-/** Takes the first samples and finds the size of the spectrum. Two spectra can then share one scale. */
+/** Takes the first samples and finds the size of the spectrum. Two curves can then share one scale. */
 export function rough(view: SpectrumView, limit: number): Rough {
   const lines = view.lines(limit);
   const { at } = view;
-  if (!at) return { view, limit, points: [], stops: new Set(), lines, size: Math.max(0, ...lines.map(({ weight }) => magnitude(weight))) };
+  const impulse = Math.max(0, ...lines.map(({ weight }) => magnitude(weight)));
+  if (!at) return { view, limit, points: [], stops: new Set(), lines, size: 0, impulse };
   const singular = (view.singular ?? []).filter((omega) => Math.abs(omega) <= limit);
   const stops = new Set([...view.knots(-limit, limit), ...singular, ...lines.map(({ omega }) => omega)]);
   const places = new Set(Array.from({ length: 129 }, (_, i) => (i / 64 - 1) * limit));
@@ -100,8 +103,8 @@ export function rough(view: SpectrumView, limit: number): Rough {
   const points = [...places].sort((a, b) => a - b).map((omega) => ({ omega, value: at(omega) }));
   const toU = (omega: number) => (omega / limit + 1) * 150;
   const range = finiteRange({ u: points.map(({ omega }) => toU(omega)), y: points.map(({ value }) => magnitude(value)), cuts: [] },
-    singular.map(toU).sort((a, b) => a - b), lines.map(({ weight }) => magnitude(weight)), 300, false);
-  return { view, limit, points, stops, lines, size: Math.max(range?.[1] ?? 0, ...lines.map(({ weight }) => magnitude(weight))) };
+    singular.map(toU).sort((a, b) => a - b), [], 300, false);
+  return { view, limit, points, stops, lines, size: Math.max(0, range?.[1] ?? 0), impulse };
 }
 
 const mixed = (a: number, b: number, part: number) => a + (b - a) * part;

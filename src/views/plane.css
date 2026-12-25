@@ -98,6 +98,7 @@
 .spectrum-stem { stroke: var(--tone); stroke-width: 2; }
 .spectrum-stem[data-chosen="true"] { stroke-width: 3.4; }
 .spectrum-head { fill: var(--tone); }
+.plane-view .spectrum-size { font-weight: 600; fill: var(--ink); }
 .spectrum-ring { fill: var(--figure); stroke: var(--tone); stroke-width: 1.6; }
 .spectrum-ring[data-chosen="true"] { stroke-width: 2.6; }
 

@@ -1,10 +1,13 @@
-/** Complex spectra in 3D, with Re and Im around the ω axis. The input and the output share one camera and one scale. */
+/**
+ * Complex spectra in 3D, with Re and Im around the ω axis. The input and the output share one camera and one scale for their curves.
+ * The impulses of each plot fill the plot, and a label gives the size of one.
+ */
 import { axisTicks, numberText } from '../entry/format';
 import { magnitude } from '../math/complex';
 import type { SpectralLine, SpectrumView, Tone } from '../model';
 import { sameOmega } from './frequency';
 import { lineAt, px, textAt } from './plane-paint';
-import { boxAround, Room } from './plane-roots';
+import { besideLine, boxAround, Room } from './plane-roots';
 import { along, angles, around, between, projector, rough, trace, turned } from './spectrum-trace';
 import type { SpectrumAngle, Trace, Turn, Vec3 } from './spectrum-trace';
 
@@ -23,8 +26,18 @@ export interface SpectraOptions {
   onAngle: (angle: SpectrumAngle | null) => void;
 }
 
+export interface SpectrumHost {
+  host: HTMLElement;
+  name: string;
+  tone: Tone;
+  /** Space in the lower left corner that the page needs for its buttons. */
+  corner: () => { width: number; height: number };
+}
+
 /** The largest value and the largest ω, in units of the scene. */
 const [tall, wide] = [1.1, 1.78];
+/** The length of the largest impulse. */
+const longest = 1;
 
 interface Spot {
   x: number;
@@ -38,15 +51,17 @@ function arrow(from: Spot, to: Spot, size: number): string {
   return 'M' + px(x - dy * half) + ' ' + px(y + dx * half) + 'L' + px(to.x) + ' ' + px(to.y) + 'L' + px(x + dy * half) + ' ' + px(y - dx * half) + 'Z';
 }
 
-export function mountSpectra(hosts: readonly { host: HTMLElement; name: string; tone: Tone }[], options: SpectraOptions):
+export function mountSpectra(hosts: readonly SpectrumHost[], options: SpectraOptions):
   { update(state: SpectraState): void; setAngle(angle: SpectrumAngle): void } {
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   let state: SpectraState | null = null;
   let camera = angles.angle;
   let turning: { from: Turn; to: Turn; start: number } | null = null;
   let traces: (Trace | null)[] = [];
-  /** The value at the end of the scale. */
+  /** The value at the end of the scale for curves. */
   let most = 1;
+  /** The largest impulse of each plot. */
+  let impulses: number[] = [];
   let queued = false;
   let pending = 0;
 
@@ -77,7 +92,7 @@ export function mountSpectra(hosts: readonly { host: HTMLElement; name: string; 
     redraw();
   }
 
-  function mountOne({ host, name, tone }: typeof hosts[number], index: number) {
+  function mountOne({ host, name, tone, corner }: SpectrumHost, index: number) {
     const box = document.createElement('div');
     box.className = 'plane-view';
     box.dataset.tone = tone;
@@ -87,6 +102,7 @@ export function mountSpectra(hosts: readonly { host: HTMLElement; name: string; 
     const svg = box.querySelector('svg')!;
     const scene = svg.querySelector('g')!;
     let size = { width: 0, height: 0 };
+    let taken = { width: 0, height: 0 };
     /** Places on the screen that stand for a frequency. */
     let targets: (Spot & { omega: number })[] = [];
 
@@ -99,12 +115,14 @@ export function mountSpectra(hosts: readonly { host: HTMLElement; name: string; 
       const project = projector(camera, width, height);
       const at = (omega: number, re = 0, im = 0): Vec3 => [omega / limit * wide, re / most * tall, im / most * tall];
       const { pieces, lines } = shown;
+      const unit = longest / impulses[index];
       targets = [];
 
       const room = new Room({ left: 1, right: width - 1, top: 1, bottom: height - 1 });
       // The page puts the name and a button into the upper corners.
       room.take({ left: 0, right: 62, top: 0, bottom: 27 });
       room.take({ left: width - 35, right: width, top: 0, bottom: 33 });
+      if (taken.width) room.take({ left: 0, right: taken.width, top: height - taken.height, bottom: height });
       let labels = '';
       let html = '';
       const ends: readonly { text: string; end: Vec3 }[] = [
@@ -140,7 +158,7 @@ export function mountSpectra(hosts: readonly { host: HTMLElement; name: string; 
       const isProbe = ({ omega }: SpectralLine) => sameOmega(omega, probe);
       const stems = lines.map((line) => {
         const { omega, weight } = line;
-        return { line, foot: project(at(omega)), tip: project(at(omega, weight.re, weight.im)), long: magnitude(weight) > 0.01 * most };
+        return { line, foot: project(at(omega)), tip: project([omega / limit * wide, weight.re * unit, weight.im * unit]), long: magnitude(weight) * unit > 0.01 };
       }).sort((a, b) => Number(isProbe(a.line)) - Number(isProbe(b.line)) || a.foot.depth + a.tip.depth - b.foot.depth - b.tip.depth);
       for (const { line, foot, tip, long } of stems) {
         const length = Math.hypot(tip.x - foot.x, tip.y - foot.y);
@@ -148,7 +166,9 @@ export function mountSpectra(hosts: readonly { host: HTMLElement; name: string; 
         // An arrow that points at the reader is a ring with a dot. One that is too small to see is only a dot.
         if (length >= 6) {
           const head = Math.min(9, 0.5 * length);
-          html += '<path class="spectrum-stem' + chosen + '" d="' + lineAt(foot.x, foot.y, tip.x, tip.y) + '"/>'
+          // The line ends inside the head, so that the point stays sharp.
+          const part = 1 - 0.7 * head / length;
+          html += '<path class="spectrum-stem' + chosen + '" d="' + lineAt(foot.x, foot.y, foot.x + (tip.x - foot.x) * part, foot.y + (tip.y - foot.y) * part) + '"/>'
             + '<path class="spectrum-head" d="' + arrow(foot, tip, head) + '"/>';
         } else {
           if (long) html += '<circle class="spectrum-ring' + chosen + '" cx="' + px(foot.x) + '" cy="' + px(foot.y) + '" r="4.3"/>';
@@ -191,7 +211,28 @@ export function mountSpectra(hosts: readonly { host: HTMLElement; name: string; 
           labels += textAt((spot.left + spot.right) / 2, (spot.top + spot.bottom) / 2 + 4, label, 'plane-text');
         }
       }
-      if (!curve && !lines.length) labels += textAt(width / 2, height - 10, view.at ? 'Zero at every ω' : 'No lines in view', 'plane-text');
+      // The marked impulse names its size, or else the largest one.
+      const named = stems.find(({ line }) => isProbe(line)) ?? stems.reduce<typeof stems[number] | undefined>((best, stem) => {
+        const more = best ? magnitude(stem.line.weight) - magnitude(best.line.weight) : 1;
+        return more > 1e-9 * impulses[index] || (more > -1e-9 * impulses[index] && stem.line.omega > best!.line.omega) ? stem : best;
+      }, undefined);
+      if (named) {
+        const { line, foot, tip } = named;
+        const text = numberText(magnitude(line.weight)) + ' · 2πδ';
+        const [half, high] = [3 * text.length, 6];
+        const length = Math.hypot(tip.x - foot.x, tip.y - foot.y);
+        // Past the tip if there is room, or else beside the tip or the line. Never on an arrow.
+        for (const stem of stems) room.draw(stem.foot, stem.tip);
+        const away = length < 6 ? { x: 0, y: -1 } : { x: (tip.x - foot.x) / length, y: (tip.y - foot.y) / length };
+        const places = [away, { x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: -1 }, { x: 0, y: 1 }];
+        const spots = places.map(({ x, y }) => boxAround({ x: tip.x + x * (half + 7), y: tip.y + y * (high + 7) }, half, high));
+        const spot = room.claim([...spots, ...(length < 6 ? [] : besideLine(foot, tip, half, high))]);
+        // Without a free place it stays above the tip, inside the plot.
+        const x = spot ? (spot.left + spot.right) / 2 : Math.min(width - half, Math.max(half, tip.x));
+        const y = spot ? (spot.top + spot.bottom) / 2 : Math.max(high + 1, tip.y - high - 7);
+        labels += textAt(x, y + 4, text, 'plane-text spectrum-size');
+      }
+      if (!curve && !lines.length) labels += textAt(width / 2, height - taken.height - 10, view.at ? 'Zero at every ω' : 'No lines in view', 'plane-text');
       scene.innerHTML = html + labels;
       describe(view, lines);
     }
@@ -292,6 +333,7 @@ export function mountSpectra(hosts: readonly { host: HTMLElement; name: string; 
     new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
       size = { width, height };
+      taken = corner();
       svg.setAttribute('viewBox', '0 0 ' + Math.max(1, width) + ' ' + Math.max(1, height));
       box.toggleAttribute('data-large', Math.min(width, height) >= 380);
       redraw();
@@ -307,6 +349,9 @@ export function mountSpectra(hosts: readonly { host: HTMLElement; name: string; 
       if (!before || before.limit !== next.limit || next.views.some((view, i) => view !== before.views[i])) {
         const drafts = next.views.map((view) => view && rough(view, next.limit));
         most = Math.max(...drafts.map((draft) => draft?.size ?? 0)) || 1;
+        // Next to the impulses of the other plot, rounding noise must stay small.
+        const floor = 1e-9 * Math.max(...drafts.map((draft) => draft?.impulse ?? 0)) || 1;
+        impulses = drafts.map((draft) => Math.max(draft?.impulse ?? 0, floor));
         // Let the curve run a little past the scale, up to the end of the axes.
         traces = drafts.map((draft) => draft && trace(draft, 1.12 * most));
       } else if (before.probe === next.probe) return;

@@ -116,6 +116,8 @@ main { --gutter: 1.8rem; flex: 1; display: flex; flex-direction: column; gap: 0.
 .view-tools { position: absolute; top: 0.05rem; left: 3.5rem; right: 2.1rem; display: flex; align-items: center; gap: 0.5rem; min-height: 1.8rem; }
 :is(.view-tools, .view-angles, .add-tools) button { min-height: 1.5rem; padding: 0 0.5rem; font-size: 0.78rem; }
 .view-angles { position: absolute; bottom: 0.2rem; left: 0.2rem; }
+/* An axis can run down to the buttons. */
+.cell:not([data-tone="system"]) .view-angles { border-radius: 0.5rem; background: var(--page); }
 .view-menu { display: none; min-width: 0; min-height: 1.6rem; padding: 0 0.25rem; font-size: 0.8rem; font-weight: 500; field-sizing: content; }
 .add-tools { position: absolute; top: 0.2rem; right: 2.3rem; display: inline-flex; gap: 2px; }
 .add-tools button { display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem; color: var(--muted); font-weight: 500; }
@@ -177,12 +179,15 @@ kbd { padding: 0.05rem 0.3rem; border: 1px solid var(--stroke); border-radius: 0
   .row[data-row="plane"] .cell { height: 14rem; }
   .row.has-enlarged .cell.enlarged { height: 75dvh; }
   .plots { gap: 0.8rem; }
-  .view-tools .segments, .view-angles { display: none; }
-  .view-menu { display: block; }
   /* The name, the menu and two buttons do not fit in one line. */
   .add-tools { top: auto; right: 0.2rem; bottom: 0.2rem; }
   .add-tools button:not([aria-pressed="true"]) { background: var(--figure); }
   .cell[data-tone="system"] .plane-notes { bottom: 3.1rem; }
+}
+/* Buttons for fingers would cover much of a plot, so touch screens get the menu at every width. */
+@media (max-width: 60rem), (pointer: coarse) {
+  .view-tools .segments, .view-angles { display: none; }
+  .view-menu { display: block; }
 }
 /* Phones stack the panes. Plots in a row then line up along one axis. */
 @media (max-width: 44rem) {
@@ -238,13 +243,8 @@ kbd { padding: 0.05rem 0.3rem; border: 1px solid var(--stroke); border-radius: 0
 @media (pointer: coarse) and (min-width: 60.01rem), (pointer: coarse) and (max-width: 44rem) {
   .add-tools { top: 0.05rem; right: 3rem; }
 }
-@media (pointer: coarse) and (min-width: 64.01rem) {
-  .whole-surface { right: 3.1rem; }
-}
-/* Large targets on narrow plots leave no room to spare. */
-@media (pointer: coarse) and (max-width: 70rem) {
-  .view-tools { gap: 0.2rem; }
-  .view-tools .segments button { padding-inline: 0.3rem; }
+@media (pointer: coarse) {
+  .whole-surface { top: auto; right: 0.4rem; bottom: 0.2rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .plots .cell-plot { transition: opacity 0.15s; }

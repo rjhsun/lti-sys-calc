@@ -40,11 +40,16 @@ describe('spectrum trace', () => {
     expect(trace(rough(corner, 3), 1.1).pieces).toHaveLength(1);
   });
 
-  it('takes its size from the lines when there is nothing else', () => {
+  it('gives impulses a scale of their own', () => {
     const lines = [{ omega: -2, weight: { re: 0, im: 3 } }, { omega: 2, weight: { re: 0, im: -3 } }];
     const draft = rough(view(null, { lines: () => lines }), 4);
-    expect(draft.size).toBe(3);
+    expect(draft.impulse).toBe(3);
+    expect(draft.size).toBe(0);
     expect(trace(draft, 3)).toEqual({ pieces: [], lines });
+    // Beside a curve they leave its scale alone.
+    const both = rough(view(lowPass, { lines: () => lines }), 4);
+    expect(both.impulse).toBe(3);
+    expect(both.size).toBeCloseTo(rough(view(lowPass), 4).size, 12);
   });
 
   it('draws a spectrum that is zero without dividing by zero', () => {

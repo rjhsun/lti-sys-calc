@@ -17,6 +17,8 @@ export interface ViewToolsOptions<Angle extends string> {
 export interface ViewTools<Angle extends string> {
   /** A drag can turn the view to an angle without a name, which is null. */
   show(inSpace: boolean, angle: Angle | null): void;
+  /** The space that the buttons for the angle take from the lower left corner. */
+  corner(): { width: number; height: number };
 }
 
 const turned = 'turned';
@@ -68,6 +70,10 @@ export function mountViewTools<Angle extends string>(host: HTMLElement, options:
       turns.press(angle);
       turns.group.hidden = !inSpace;
       menu.value = inSpace ? angle ?? turned : 'map';
+    },
+    corner() {
+      const { offsetLeft, offsetWidth, offsetHeight } = turns.group;
+      return offsetWidth ? { width: 2 * offsetLeft + offsetWidth, height: 2 * offsetLeft + offsetHeight } : { width: 0, height: 0 };
     },
   };
 }

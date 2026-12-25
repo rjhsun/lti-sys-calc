@@ -389,7 +389,7 @@ const signalTools = signals.map((tone) => mountViewTools<SpectrumAngle>(cell('pl
   onAngle(angle) { spectra.setAngle(angle); },
 }));
 const showSignalTools = () => { for (const tools of signalTools) tools.show(signalMode === 'spectrum', spectrumAngle); };
-const spectra = mountSpectra(signals.map((tone) => ({ host: planeLayers[tone].other, name: symbols[tone].transform + '(jω)', tone })), {
+const spectra = mountSpectra(signals.map((tone, i) => ({ host: planeLayers[tone].other, name: symbols[tone].transform + '(jω)', tone, corner: signalTools[i].corner })), {
   onProbe: setProbe,
   onLimit: setPlaneLimit,
   onFit() { planeLimit = null; schedule(); },

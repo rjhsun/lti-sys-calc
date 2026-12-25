@@ -624,6 +624,83 @@ test('Pole and Zero stand on the system map and let go with it', async ({ page }
   await expect(pole).toHaveAttribute('aria-pressed', 'false');
 });
 
+test('Remove takes out the root that is clicked next', async ({ page }) => {
+  await open(page, link({ system: '\\frac{1}{(s+1)(s+3)}' }));
+  const map = planeCell(page, 'system');
+  const remove = map.getByRole('button', { name: 'Remove pole or zero' });
+  const notices = page.locator('#system-notices');
+  await map.scrollIntoViewIfNeeded();
+  await remove.click();
+  await expect(remove).toHaveAttribute('aria-pressed', 'true');
+  const at = (await map.getByRole('button', { name: /pole at −3/i }).boundingBox())!;
+  const [x, y] = [at.x + at.width / 2, at.y + at.height / 2];
+  // A click beside the roots changes nothing, and a drag moves nothing.
+  await page.mouse.click(x, y - 50);
+  await expect(remove).toHaveAttribute('aria-pressed', 'true');
+  await page.mouse.move(x, y);
+  await expect(map.locator('[data-removing]')).toHaveCount(1);
+  await expect(map.locator('.plane-bubble')).toHaveText('Remove pole');
+  await page.mouse.down();
+  await page.mouse.move(x - 25, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(notices).toContainText('−3');
+  await page.mouse.click(x, y);
+  await expect(notices).toContainText('Pole at −1.');
+  await expect(remove).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('menuitem')).toBeHidden();
+  await page.locator('#undo').click();
+  await expect(notices).toContainText('−3');
+  // Escape lets go.
+  await remove.click();
+  await page.keyboard.press('Escape');
+  await expect(remove).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('Remove takes a pair together and then has nothing left', async ({ page }) => {
+  const problems = await open(page, link({ system: '\\frac{4}{s^2+s+4}' }));
+  const map = planeCell(page, 'system');
+  const remove = map.getByRole('button', { name: 'Remove pole or zero' });
+  // From the keyboard, focus goes straight to a root.
+  await remove.focus();
+  await page.keyboard.press('Enter');
+  await expect(map.locator('.plane-root:focus')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(map.locator('.plane-root')).toHaveCount(0);
+  await expect(remove).toBeDisabled();
+  await expect(map.getByRole('button', { name: 'Add pole' })).toBeEnabled();
+  await remove.click({ force: true });
+  await expect(page.locator('#system-notices')).toContainText('H(s) has no poles or zeros to remove.');
+  await expect(remove).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('#undo').click();
+  await expect(remove).toBeEnabled();
+  await expect(page.locator('#system-notices')).not.toContainText('to remove');
+  expect(problems).toEqual([]);
+});
+
+test('names of plots say magnitude or phase', async ({ page }) => {
+  await open(page);
+  const name = (row: string, tone: string) => page.locator('[data-row="' + row + '"] .cell[data-tone="' + tone + '"] .cell-name');
+  const plot = page.locator('[data-row="frequency"] .cell[data-tone="output"] [role="slider"]');
+  for (const [tone, letter] of [['input', 'X'], ['system', 'H'], ['output', 'Y']]) await expect(name('frequency', tone).locator('.size')).toHaveText(new RegExp('^' + letter + '\\(jω\\)'));
+  await expect(name('plane', 'system').locator('.size')).toHaveText(/^H\(s\)/);
+  await expect(name('plane', 'system').locator('.size')).toHaveCSS('border-left-style', 'solid');
+  await expect(plot).toHaveAccessibleName(/Magnitude in dB/);
+  await page.locator('[data-quantity="phase"]').click();
+  for (const [tone, letter] of [['input', 'X'], ['system', 'H'], ['output', 'Y']]) await expect(name('frequency', tone)).toHaveText(new RegExp('^∠' + letter + '\\(jω\\)'));
+  await expect(plot).toHaveAccessibleName(/Phase in degrees/);
+  await page.locator('[data-quantity="magnitude"]').click();
+  // The value at the probe never runs into the name.
+  for (const width of [320, 768, 975, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.waitForTimeout(150);
+    for (const tone of ['input', 'system', 'output']) {
+      const readout = page.locator('[data-row="frequency"] .cell[data-tone="' + tone + '"] .plot-readout');
+      const [a, b] = [(await name('frequency', tone).boundingBox())!, (await readout.boundingBox())!];
+      expect(b.x - a.x - a.width, tone + ' at ' + width).toBeGreaterThan(-2);
+    }
+  }
+});
+
 test('a tablet on its side has menus too', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'A mouse gets buttons in a wide window.');
   await page.setViewportSize({ width: 1180, height: 820 });
@@ -675,7 +752,7 @@ test('the tools on the s-plane plots never cover each other', async ({ page }) =
       }).map((b) => (a.textContent || a.className) + ' / ' + (b.textContent || b.className))];
     });
   }));
-  for (const width of [320, 375, 540, 704, 706, 768, 960, 962, 1024, 1100, 1122, 1280, 1920]) {
+  for (const width of [320, 353, 375, 390, 540, 704, 706, 768, 960, 962, 1024, 1100, 1122, 1230, 1234, 1280, 1438, 1440, 1920]) {
     await page.setViewportSize({ width, height: 800 });
     await view(page, 'input', 'Map');
     await view(page, 'system', 'Map');

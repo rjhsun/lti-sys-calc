@@ -21,6 +21,8 @@ export interface PlaneState {
   vectors: boolean;
   editable: boolean;
   adding: RootKind | null;
+  /** The next click on a root removes it. */
+  removing: boolean;
 }
 
 export interface PlaneOptions {
@@ -110,6 +112,7 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
   const touches = new Map<number, Point>();
   let pinch: { distance: number; limit: number } | null = null;
   let lastTap = { time: 0, x: 0, y: 0 };
+  let removedAt = -Infinity;
 
   // Drawing
 
@@ -162,12 +165,12 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
   const everyMark = () => endless.length ? [...marks, ...endless] : marks;
 
   let described: readonly unknown[] = [];
-  function describe({ view, limit, adding, editable }: PlaneState) {
-    const key = [view, limit, adding, editable];
+  function describe({ view, limit, adding, removing, editable }: PlaneState) {
+    const key = [view, limit, adding, removing, editable];
     if (key.every((value, i) => value === described[i])) return;
     described = key;
     svg.setAttribute('aria-label', options.name + '. ' + planeSummary(view, limit, options.tone));
-    svg.setAttribute('aria-description', adding ? placingHelp
+    svg.setAttribute('aria-description', adding ? placingHelp : removing ? 'Tab reaches each root. Enter removes it. Escape cancels.'
       : 'Up and down arrows move the frequency. Plus and minus zoom. 0 fits.' + (editable ? ' Tab reaches each root.' : ''));
   }
 
@@ -348,7 +351,7 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
   }
   const nodes: Node[] = [];
 
-  function drawRoots({ editable, adding }: PlaneState) {
+  function drawRoots({ editable, adding, removing }: PlaneState) {
     const visible = everyMark().filter(({ at }) => inView(placeOf(at)));
     const focused = nodes.findIndex(({ element }) => element === document.activeElement);
     if (focused >= 0) {
@@ -383,13 +386,16 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
       }
       const { element } = node;
       element.setAttribute('transform', 'translate(' + px(x) + ' ' + px(y) + ')');
-      const active = hold ? hold.kind === kind && near(hold.at, at, 1e-3) : hover === mark;
+      // A pair goes away together.
+      const active = hold ? hold.kind === kind && near(hold.at, at, 1e-3) : hover === mark || (removing && hover !== null && mateOf(hover) === mark);
       element.toggleAttribute('data-active', active && editable && !adding);
+      element.toggleAttribute('data-removing', active && removing);
       if (editable && mark.index >= 0 && stopOf(mark) === mark) {
         element.setAttribute('tabindex', '0');
         element.setAttribute('role', 'button');
-        element.setAttribute('aria-description', 'Arrows move. Delete removes.');
-        if (options.onRemove) element.setAttribute('aria-haspopup', 'menu');
+        element.setAttribute('aria-description', removing ? 'Enter removes.' : 'Arrows move. Delete removes.');
+        if (options.onRemove && !removing) element.setAttribute('aria-haspopup', 'menu');
+        else element.removeAttribute('aria-haspopup');
         element.setAttribute('aria-label', (kind === 'pole' ? 'Pole' : 'Zero') + (count > 1 ? ' of order ' + count : '') + ' at '
           + readout(at));
       } else for (const name of ['tabindex', 'role', 'aria-haspopup', 'aria-label', 'aria-description']) element.removeAttribute(name);
@@ -409,7 +415,7 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
   /** The two of a pair move together, so the upper one takes the focus for both. */
   const stopOf = (mark: Mark) => mark.at.im < 0 ? mateOf(mark) ?? mark : mark;
 
-  function drawFront({ view, probe, adding }: PlaneState) {
+  function drawFront({ view, probe, adding, removing }: PlaneState) {
     let html = '';
     for (const at of view.dots) {
       const { x, y } = placeOf(at);
@@ -434,9 +440,9 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
     const read = hold ? hold.at : hover && !press ? hover.at : focusedMark()?.at;
     // Step past the count of a repeated root.
     const gap = read && marks.some(({ at, count }) => count > 1 && near(at, read, 1e-3)) ? 30 : 12;
-    if (read && !movingProbe && !adding) html += bubble(placeOf(read), hold ? rootText(read) : readout(read), gap);
+    if (read && !movingProbe && !adding) html += bubble(placeOf(read), hold ? rootText(read) : removing && hover ? removal(hover) : readout(read), gap);
     front.innerHTML = html;
-    svg.dataset.cursor = adding ? 'add' : hold ? 'drag' : movingProbe || overProbe ? 'probe' : hover && canMove(hover) ? 'grab' : '';
+    svg.dataset.cursor = adding ? 'add' : removing ? hover ? 'remove' : '' : hold ? 'drag' : movingProbe || overProbe ? 'probe' : hover && canMove(hover) ? 'grab' : '';
   }
   const focusedMark = () => nodes.find(({ element }) => element === document.activeElement && element.matches(':focus-visible'))?.mark;
   function readout(at: Complex): string {
@@ -578,6 +584,7 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
   function grabbed(point: Point, touch: boolean): Press['on'] {
     const reach = touch ? 24 : 11;
     const mark = state?.editable ? markAt(point, reach) : null;
+    if (state?.removing) return mark && canMove(mark) ? { kind: 'root', mark } : { kind: 'empty' };
     if (mark) {
       // Where both are in reach, the closer one wins.
       const toProbe = apart({ x: frame.x0, y: yOf(state!.probe) }, point);
@@ -626,7 +633,7 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
     else svg.focus({ preventScroll: true });
     if (on.kind !== 'empty' || state.adding) svg.setPointerCapture(event.pointerId);
     if (state.adding) ghost = ghostAt(point, state.adding);
-    if (on.kind === 'root' && touch && options.onRemove) {
+    if (on.kind === 'root' && touch && options.onRemove && !state.removing) {
       const { mark } = on;
       press.timer = window.setTimeout(() => {
         press = null;
@@ -664,7 +671,7 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
       clearTimeout(press.timer);
       const [across, along] = [Math.abs(point.x - press.start.x), Math.abs(point.y - press.start.y)];
       if (event.pointerType === 'touch' && along > across && !state.adding && !lands(press.on, press.start)) press.on = { kind: 'empty' };
-      if (press.on.kind === 'root') take(press.on.mark, 'pointer');
+      if (press.on.kind === 'root' && !state.removing) take(press.on.mark, 'pointer');
     }
     const target = { x: point.x + press.offset.x, y: point.y + press.offset.y };
     if (hold) send(valueAt(target, hold.real), false);
@@ -675,8 +682,9 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
   function hoverAt(point: Point) {
     const adding = state!.adding;
     ghost = adding ? ghostAt(point, adding) : null;
-    const next = adding ? null : markAt(point, 11, everyMark());
-    const probe = !adding && !(next && canMove(next)) && grabbed(point, false).kind === 'probe';
+    const on = grabbed(point, false);
+    const next = adding ? null : state!.removing ? on.kind === 'root' ? on.mark : null : markAt(point, 11, everyMark());
+    const probe = !adding && !(next && canMove(next)) && on.kind === 'probe';
     if (next === hover && probe === overProbe && !adding) return;
     hover = next;
     overProbe = probe;
@@ -700,7 +708,10 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
       const at = ghost;
       ghost = null;
       options.onAdd?.(state.adding, at);
-    } else if (on.kind === 'root' && !moved) openMenu(on.mark);
+    } else if (on.kind === 'root' && !moved) {
+      if (state?.removing) removeMark(on.mark);
+      else openMenu(on.mark);
+    }
     else if (touch && !moved && on.kind === 'empty') {
       if (Math.abs(point.x - frame.x0) < 12) sendProbe(point, true);
       const now = performance.now();
@@ -758,6 +769,8 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
     zoomTo(state!.limit * 2 ** Math.max(-0.4, Math.min(0.4, exponent)));
   }, { passive: false });
   svg.addEventListener('dblclick', (event) => {
+    // The second click of a pair can fall where a root was a moment ago.
+    if (performance.now() - removedAt < 600) return;
     if (!state?.adding && grabbed(pointOf(event), false).kind !== 'root') fit();
   });
   const spread = () => {
@@ -788,6 +801,7 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
     else if (state.adding && (direction || event.key === 'Enter')) steerGhost(state.adding, direction, event.shiftKey);
     else if (node && direction) steerRoot(node.mark, direction, event.shiftKey);
     else if (node && (event.key === 'Delete' || event.key === 'Backspace')) removeMark(node.mark);
+    else if (node && state.removing && (event.key === 'Enter' || event.key === ' ')) removeMark(node.mark);
     else if (node && (event.key === 'Enter' || event.key === ' ' || event.key === 'ContextMenu')) openMenu(node.mark);
     else if (direction && direction[1]) {
       const omega = Math.max(0.5 / frame.scale, state.probe + direction[1] * keyStep() * (event.shiftKey ? 5 : 1));
@@ -850,9 +864,12 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
     closeMenu();
     const index = nearestIndex(rootsOf(kind), at);
     if (index < 0 || !options.onRemove) return;
+    removedAt = performance.now();
+    hover = null;
     options.onRemove(kind, index);
     spoken.textContent = (kind === 'pole' ? 'Pole' : 'Zero') + ' removed';
   }
+  const removal = (mark: Mark) => 'Remove ' + mark.kind + (mateOf(mark) ? ' pair' : '');
   let menuMark: Mark | null = null;
   function openMenu(mark: Mark) {
     if (!options.onRemove || !state?.editable) return;
@@ -860,7 +877,7 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
     const button = document.createElement('button');
     button.type = 'button';
     button.setAttribute('role', 'menuitem');
-    button.textContent = 'Remove ' + mark.kind + (mateOf(mark) ? ' pair' : '');
+    button.textContent = removal(mark);
     button.addEventListener('click', () => {
       removeMark(mark);
       svg.focus({ preventScroll: true });

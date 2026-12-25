@@ -501,7 +501,7 @@ export interface Area {
 /** Space around the plot area. The top holds the name of the plot and the readout, so neither covers a curve. */
 const inset = { left: 44, right: 12, top: 23, bottom: 18 };
 /** Room kept free in the top strip for the name on the left and a button on the right. */
-const strip = { left: 60, right: 34 };
+const strip = { left: { time: 60, frequency: 76 }, right: 34 };
 /** On a very large plot everything grows together, text from 11 to 13 pixels. */
 const largeZoom = 13 / 11;
 const isLarge = (width: number, height: number) => width >= 640 && height >= 260;
@@ -603,7 +603,7 @@ export function mountFrame(host: HTMLElement, { name, tone, kind, gestures }: Fr
       groups.get(layer)!.innerHTML = markup;
     },
     strip({ readout, marks = [], legend = [] }) {
-      const from = strip.left - inset.left;
+      const from = strip.left[kind] - inset.left;
       const end = size!.width + inset.right - strip.right;
       const half = readout ? textWidth(readout.lead + readout.value) / 2 + 9 : 0;
       const long = legendWidth(legend);

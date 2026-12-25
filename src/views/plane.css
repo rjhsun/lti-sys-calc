@@ -13,6 +13,7 @@
 .plane-marks[data-cursor="drag"] { cursor: grabbing; }
 .plane-marks[data-cursor="probe"] { cursor: ns-resize; }
 .plane-marks[data-cursor="add"] { cursor: crosshair; }
+.plane-marks[data-cursor="remove"] { cursor: pointer; }
 .plane-marks[data-cursor="turn"] { cursor: grab; }
 
 .plane-view :is([data-origin="input"], [data-origin="system"], [data-origin="unknown"]) { --mark: var(--muted); }
@@ -52,6 +53,7 @@
 .plane-ring { fill: none; stroke: none; }
 .plane-root:focus { outline: none; }
 .plane-root[data-active] .plane-ring { fill: var(--mark, var(--tone-tint)); fill: var(--tone-tint); stroke: var(--tone); stroke-width: 1.2; }
+.plane-root[data-removing] .plane-ring { fill: var(--stop-tint); stroke: var(--stop); stroke-width: 1.8; }
 .plane-root:focus-visible .plane-ring { fill: var(--figure); stroke: var(--accent); stroke-width: 2.4; }
 .plane-ghost { opacity: 0.6; }
 .plane-dot { fill: var(--tone); stroke: var(--figure); stroke-width: 1.4; }

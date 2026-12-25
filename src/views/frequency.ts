@@ -566,6 +566,7 @@ export function mountFrequencyPlot(host: HTMLElement, { name, tone, onCursor, on
     });
     frame.put('grid', axes.grid);
     frame.put('labels', axes.labels + notes);
+    frame.describe(quantity === 'phase' ? 'Phase in degrees.' : linear ? 'Magnitude.' : 'Magnitude in dB.');
     scene = { axis, toY, stems, samples: curve, drawing, stops, marks: poleMarks(poles) };
   }
 

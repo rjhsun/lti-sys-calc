@@ -60,7 +60,8 @@ let quantity: 'magnitude' | 'phase' = 'magnitude';
 let scale: 'log' | 'linear' = 'log';
 let planeMode: 'map' | 'surface' = 'map';
 let signalMode: 'map' | 'spectrum' = 'map';
-let adding: 'pole' | 'zero' | null = null;
+/** What the next click on the map of the system does. */
+let tool: 'pole' | 'zero' | 'remove' | null = null;
 let outputAs: 'time' | 'transform' = 'time';
 
 // Entries
@@ -265,16 +266,20 @@ interface Cell {
 }
 const plots = byId('plots');
 const cells = new Map<string, Cell>();
+/** The bars of the font are too thin to notice at this size, so they are drawn as borders. */
+const sizeOf = (latex: string) => '<span class="size">' + convertLatexToMarkup(latex) + '</span>';
 for (const row of ['time', 'frequency', 'plane'] as const) {
   tones.forEach((tone) => {
     const box = plots.querySelector<HTMLElement>('[data-row="' + row + '"] .cell[data-tone="' + tone + '"]')!;
     const { time, transform } = symbols[tone];
-    const symbol = row === 'time' ? time + '(t)' : row === 'frequency' ? transform + '(j\\omega)' : transform + '(s)';
+    // The contours and the surface show the size of H(s).
+    const symbol = row === 'time' ? convertLatexToMarkup(time + '(t)') : row === 'frequency' ? sizeOf(transform + '(j\\omega)')
+      : tone === 'system' ? sizeOf(transform + '(s)') : convertLatexToMarkup(transform + '(s)');
     const words = row === 'time' ? time + '(t)' : row === 'frequency' ? transform + '(jω)' : transform + '(s)';
     box.innerHTML = '<div class="cell-plot"></div><p class="cell-missing" hidden></p><span class="cell-name" aria-hidden="true"></span>'
       + '<button type="button" class="icon-button enlarge" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true">'
       + '<path d="M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6"/></svg></button>';
-    box.querySelector('.cell-name')!.innerHTML = convertLatexToMarkup(symbol);
+    box.querySelector('.cell-name')!.innerHTML = symbol;
     const enlarge = box.querySelector<HTMLButtonElement>('.enlarge')!;
     enlarge.setAttribute('aria-label', 'Enlarge ' + words);
     enlarge.title = 'Enlarge';
@@ -284,8 +289,15 @@ for (const row of ['time', 'frequency', 'plane'] as const) {
 }
 const cell = (row: string, tone: Tone) => cells.get(row + '-' + tone)!;
 
+function nameFrequency() {
+  for (const tone of tones) {
+    const symbol = symbols[tone].transform + '(j\\omega)';
+    cell('frequency', tone).box.querySelector('.cell-name')!.innerHTML = quantity === 'phase' ? convertLatexToMarkup('\\angle ' + symbol) : sizeOf(symbol);
+  }
+}
+
 function setEnlarged(box: HTMLElement | null) {
-  if (box && box !== cell('plane', 'system').box) setAdding(null);
+  if (box && box !== cell('plane', 'system').box) setTool(null);
   const before = plots.querySelector<HTMLElement>('.cell.enlarged');
   for (const each of [before, box]) {
     const button = each?.querySelector<HTMLButtonElement>('.enlarge');
@@ -368,15 +380,17 @@ function showSurface(on: boolean) {
   addTools.hidden = on;
   wholeLabel.hidden = !on;
   systemTools.show(on, surfaceAngle);
-  if (on) setAdding(null);
+  if (on) setTool(null);
   schedule();
 }
-// Pole and Zero work on the system map alone, so they stand on it.
+// These tools work on the system map alone, so they stand on it.
 const addTools = document.createElement('div');
 addTools.className = 'add-tools';
 addTools.innerHTML = ([['pole', 'Pole', 'M6 6l12 12M18 6 6 18'], ['zero', 'Zero', 'M12 5a7 7 0 1 0 .1 0']] as const).map(([kind, word, path]) =>
   '<button type="button" id="add-' + kind + '" aria-pressed="false" aria-label="Add ' + kind + '" title="Add a ' + kind + '. Click, then place it on the map.">'
-  + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg><span>' + word + '</span></button>').join('');
+  + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg><span>' + word + '</span></button>').join('')
+  + '<button type="button" id="remove-root" aria-pressed="false" aria-label="Remove pole or zero" title="Remove a pole or zero. Click, then click it on the map.">'
+  + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9.500 7V4h5v3M6.500 7l1 13h9l1-13"/></svg><span>Remove</span></button>';
 const wholeLabel = document.createElement('label');
 wholeLabel.className = 'check whole-surface';
 wholeLabel.hidden = true;
@@ -459,10 +473,11 @@ function addAt(kind: 'pole' | 'zero', at: Complex) {
   finishTyping();
   const system = systemFactored(systemEntry(), sliderValues());
   if (system) writeSystem(addRoot(system, kind, at), true);
-  setAdding(null);
+  setTool(null);
 }
 function removeAt(kind: 'pole' | 'zero', index: number) {
   finishTyping();
+  setTool(null);
   const system = systemFactored(systemEntry(), sliderValues());
   if (!system) return;
   const found = nearestRoot(system, kind, index);
@@ -628,36 +643,40 @@ function emptiedNotice(): Notice | null {
 }
 /** Why the tools for poles and zeros do nothing. Null while they work. */
 let locked: string | null = null;
-/** The entries for which somebody asked why. */
-let explained: string | null = null;
+/** Why Remove does nothing. */
+let removeLocked: string | null = null;
+/** The answer somebody asked for, and the entries it belongs to. */
+let explained: { why: string; entries: string } | null = null;
 function lockedReason(system: Entry): string {
   if (system.kind === 'empty') return 'Enter a system first.';
   if (system.kind === 'error') return 'Correct the system first.';
   return 'Poles and zeros can be edited only while H(s) is one fraction with real coefficients.';
 }
 /** The buttons can still be pressed, since a finger has no other way to ask for the reason. */
-function showLocked(reason: string | null) {
-  if (locked === reason) return;
+function showLocked(reason: string | null, removeReason: string | null) {
+  if (locked === reason && removeLocked === removeReason) return;
   locked = reason;
-  for (const id of ['mode-roots', 'add-pole', 'add-zero']) {
+  removeLocked = removeReason;
+  for (const id of ['mode-roots', 'add-pole', 'add-zero', 'remove-root']) {
     const button = byId(id);
-    const off = reason !== null && !(id === 'mode-roots' && state.mode === 'roots');
+    const why = id === 'remove-root' ? removeReason : id === 'mode-roots' && state.mode === 'roots' ? null : reason;
     button.dataset.title ??= button.title;
-    button.title = off ? reason : button.dataset.title;
-    if (off) button.setAttribute('aria-disabled', 'true');
+    button.title = why ?? button.dataset.title;
+    if (why) button.setAttribute('aria-disabled', 'true');
     else button.removeAttribute('aria-disabled');
   }
 }
-function explainLocked() {
-  if (!locked) return;
-  explained = entriesText();
+function explainLocked(why = locked) {
+  if (!why) return;
+  explained = { why, entries: entriesText() };
   schedule(true);
-  announce(locked);
+  announce(why);
 }
-function setAdding(next: typeof adding) {
-  adding = next;
+function setTool(next: typeof tool) {
+  tool = next;
   byId('add-pole').setAttribute('aria-pressed', String(next === 'pole'));
   byId('add-zero').setAttribute('aria-pressed', String(next === 'zero'));
+  byId('remove-root').setAttribute('aria-pressed', String(next === 'remove'));
   schedule();
 }
 
@@ -902,11 +921,13 @@ function refresh() {
       const notice = refusedNotice(refused);
       solution.input = { ...solution.input, notices: [...solution.input.notices.filter(({ fix }) => fix !== notice.fix), notice] };
     }
-    const reason = systemFactored(system, values) ? null : lockedReason(system);
-    if (explained !== entriesText()) explained = null;
+    const factored = systemFactored(system, values);
+    const reason = factored ? null : lockedReason(system);
+    const removeReason = !factored || factored.poles.length || factored.zeros.length ? reason : 'H(s) has no poles or zeros to remove.';
+    if (explained?.entries !== entriesText()) explained = null;
     // An entry with an error already says what to correct.
-    if (explained && reason && system.kind === 'formula') {
-      solution.system = { ...solution.system, notices: [...solution.system.notices, { level: 'caution', text: reason }] };
+    if (explained && system.kind !== 'error' && system.kind !== 'empty' && (explained.why === reason || explained.why === removeReason)) {
+      solution.system = { ...solution.system, notices: [...solution.system.notices, { level: 'caution', text: explained.why }] };
     }
     clearTimeout(settleLater);
     if (waiting) settleLater = window.setTimeout(settle, pause);
@@ -939,8 +960,8 @@ function refresh() {
     announceResult();
     byId<HTMLButtonElement>('copy-input').disabled = !state.input;
     byId<HTMLButtonElement>('copy-system').disabled = state.mode === 'roots' ? reason !== null : !state.system;
-    showLocked(reason);
-    if (reason && adding) setAdding(null);
+    showLocked(reason, removeReason);
+    if (tool === 'remove' ? removeReason : tool && reason) setTool(null);
   }
   const half = held || unfinished(input) || unfinished(system);
   if (!half) lastGood.solution = solution;
@@ -996,7 +1017,7 @@ function draw() {
         surface.update({ view: picture.plane, limit, probe, vectors, whole: byId<HTMLInputElement>('whole-surface').checked });
       } else {
         const editable = tone === 'system' && !locked;
-        planes[i].update({ view: picture.plane, limit, probe, vectors, editable, adding: editable ? adding : null });
+        planes[i].update({ view: picture.plane, limit, probe, vectors, editable, adding: editable && tool !== 'remove' ? tool : null, removing: editable && tool === 'remove' });
       }
     }
   });
@@ -1032,22 +1053,27 @@ function choices(attribute: string, pick: (value: string) => void) {
     });
   }
 }
-choices('quantity', (value) => { quantity = value as typeof quantity; });
+choices('quantity', (value) => {
+  quantity = value as typeof quantity;
+  nameFrequency();
+});
 choices('scale', (value) => { scale = value as typeof scale; });
 for (const id of ['show-parts', 'show-vectors', 'whole-surface']) byId(id).addEventListener('change', () => schedule());
 byId('fit-all').addEventListener('click', () => { for (const kind of ['time', 'frequency', 'plane']) zoom(kind, 'fit'); });
-byId('add-pole').addEventListener('click', (event) => startAdding('pole', event.detail === 0));
-byId('add-zero').addEventListener('click', (event) => startAdding('zero', event.detail === 0));
-function startAdding(kind: 'pole' | 'zero', byKeyboard: boolean) {
-  if (locked) {
-    explainLocked();
+byId('add-pole').addEventListener('click', (event) => startTool('pole', event.detail === 0));
+byId('add-zero').addEventListener('click', (event) => startTool('zero', event.detail === 0));
+byId('remove-root').addEventListener('click', (event) => startTool('remove', event.detail === 0));
+function startTool(kind: 'pole' | 'zero' | 'remove', byKeyboard: boolean) {
+  const why = kind === 'remove' ? removeLocked : locked;
+  if (why) {
+    explainLocked(why);
     return;
   }
-  setAdding(adding === kind ? null : kind);
+  setTool(tool === kind ? null : kind);
   // The lower part of the map can lie below the screen.
-  if (adding) mapHost.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-  // A click from the keyboard reports no press count. Go to the map, where the arrows place the root.
-  if (adding && byKeyboard) mapHost.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
+  if (tool) mapHost.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  // A click from the keyboard reports no press count. Go to the map, where the arrows place a root and Tab finds the ones to remove.
+  if (tool && byKeyboard) mapHost.querySelector<HTMLElement>((tool === 'remove' ? '.plane-root' : '') + '[tabindex="0"]')?.focus();
 }
 
 for (const row of plots.querySelectorAll<HTMLElement>('.row')) {
@@ -1063,7 +1089,7 @@ for (const row of plots.querySelectorAll<HTMLElement>('.row')) {
     }
     const folded = row.classList.toggle('folded');
     fold.setAttribute('aria-expanded', String(!folded));
-    if (kind === 'plane') setAdding(null);
+    if (kind === 'plane') setTool(null);
     schedule();
   });
 }
@@ -1169,7 +1195,7 @@ document.addEventListener('keydown', (event) => {
   const typing = event.composedPath().some((node) => (node instanceof HTMLInputElement && node.type === 'text')
     || (node instanceof HTMLElement && node.tagName === 'MATH-FIELD'));
   if (event.key === 'Escape' && !byId<HTMLDialogElement>('help-dialog').open) {
-    if (adding) setAdding(null);
+    if (tool) setTool(null);
     else if (plots.classList.contains('has-enlarged')) setEnlarged(null);
   }
   if (typing || !(event.ctrlKey || event.metaKey) || event.altKey) return;

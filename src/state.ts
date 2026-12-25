@@ -1,7 +1,11 @@
+import type { InputForm } from './model';
+
 /** What the page remembers, what a link carries and what undo restores. */
 export interface State {
   /** LaTeX of each entry. */
   input: string;
+  /** Follows the letter in the input. Without t, s or ω it says whether the input is x(t) or X(s). */
+  form: InputForm;
   system: string;
   poles: string;
   zeros: string;
@@ -12,6 +16,7 @@ export interface State {
 
 export const starting: State = {
   input: 'u\\left(t\\right)',
+  form: 'time',
   system: '\\frac{4}{s^2+as+4}',
   poles: '', zeros: '', gain: '1',
   mode: 'formula',
@@ -39,6 +44,7 @@ const unsafe = /\\(href|url|html|class|css|style|def|let|newcommand|require|inpu
 export function toHash(state: State): string {
   const query = new URLSearchParams();
   query.set('x', state.input);
+  if (state.form === 'transform') query.set('d', 's');
   if (state.mode === 'roots') {
     query.set('p', state.poles);
     query.set('z', state.zeros);
@@ -61,7 +67,7 @@ export function fromHash(hash: string): State | null {
     if (key.startsWith('v.') && key.length < 40 && text.trim() && usable(value)) values[key.slice(2)] = value;
   }
   const roots = query.has('p') || query.has('z');
-  return { input: read('x'), system: read('h'), poles: read('p'), zeros: read('z'), gain: read('k', '1'), mode: roots ? 'roots' : 'formula', values };
+  return { input: read('x'), form: query.get('d') === 's' ? 'transform' : 'time', system: read('h'), poles: read('p'), zeros: read('z'), gain: read('k', '1'), mode: roots ? 'roots' : 'formula', values };
 }
 
 const same = (a: State, b: State) => JSON.stringify(a) === JSON.stringify(b);

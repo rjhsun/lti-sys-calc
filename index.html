@@ -34,7 +34,13 @@
   <main id="app">
     <div class="entries">
       <section class="entry" data-tone="input" aria-labelledby="input-title">
-        <header><h2 id="input-title">Input</h2></header>
+        <header>
+          <h2 id="input-title">Input</h2>
+          <div class="segments" role="group" aria-label="Enter the input as">
+            <button type="button" id="input-time" aria-pressed="true">Time</button>
+            <button type="button" id="input-transform" aria-pressed="false">Transform</button>
+          </div>
+        </header>
         <div class="entry-row"><span class="entry-label" id="input-label"></span><div class="entry-field" id="input-field"></div></div>
         <ul class="notices" id="input-notices"></ul>
       </section>
@@ -176,6 +182,8 @@
         <h3>Entries</h3>
         <ul>
           <li>Use t for time, s for Laplace or ω for Fourier.</li>
+          <li>Press Time or Transform beside Input to convert the entry.</li>
+          <li>Converting turns sliders into numbers. Switch back to restore them.</li>
           <li>Multiply by u(t) to switch a signal on at zero.</li>
           <li>Leave u(t) out for a signal that lasts forever.</li>
           <li>Use any other letter to get a slider.</li>

@@ -4,7 +4,7 @@ import type { Node } from '../entry/parse';
 import { numberText, rootText, rootsText } from '../entry/format';
 import { isMissing } from '../model';
 import type {
-  Domain, Entry, Impulse, Interval, Missing, Notice, Picture, PlaneView, Side, Solution, SolveRequest, SpectralLine, SpectrumView,
+  Domain, Entry, Impulse, InputForm, Interval, Missing, Notice, Picture, PlaneView, Side, Solution, SolveRequest, SpectralLine, SpectrumView,
   TimeFormula, TimeView, Zero,
 } from '../model';
 import { add, divide, magnitude, multiply, real, scale, subtract, tau } from './complex';
@@ -482,8 +482,16 @@ function readInputNode(node: Node, values: Values, domain: Domain): Reading {
   }
   if (domain === 's') return { kind: 'exact', domain, signal: new Analysis(fromLaplace(node, values, 's', 'input')) };
   const signal = causal(node, values, 'input');
-  return signal ? { kind: 'exact', domain, signal } : { kind: 'numeric', domain, side: fromFrequency(node, values, 'input') };
+  if (signal) return { kind: 'exact', domain, signal };
+  const side = fromFrequency(node, values, 'input');
+  const { spectrum } = side.picture;
+  if (isMissing(spectrum) || spectrum.at) return { kind: 'numeric', domain, side };
+  // Impulses alone are a sum of everlasting tones, which has an exact form.
+  const everlasting = spectrum.lines(Infinity).map(({ omega, weight }) => ({ c: weight, n: 0, a: { re: 0, im: omega }, source: 'input' as const }));
+  return { kind: 'exact', domain, signal: new Analysis({ everlasting, switched: [], pieces: [], terms: [] }) };
 }
+/** A product with u(t) makes no sense for an entry in ω. */
+const withoutFix = (notices: readonly Notice[]) => notices.map(({ level, text }) => ({ level, text }));
 
 function readSystemNode(node: Node, values: Values, domain: Domain): Reading {
   if (domain === 'omega') {
@@ -506,16 +514,17 @@ function readRoots(entry: Extract<Entry, { kind: 'roots' }>, values: Values, sou
   return fromPieces([fromParts(0, gain, numbers(entry.zeros), numbers(entry.poles).map((at) => ({ at, source })))]);
 }
 
-function read(entry: Entry, values: Values, source: Source): Reading {
+function read(entry: Entry, values: Values, source: Source, inputAs: InputForm = 'time'): Reading {
   const isInput = source === 'input';
   const name = isInput ? 'input' : 'system';
-  if (entry.kind === 'empty') return stopped(null, 'Enter ' + (isInput ? 'an input.' : 'a system.'), isInput ? 'Enter x(t) or X(s).' : 'Enter H(s) or h(t).');
+  const plain: Domain = isInput && inputAs === 'time' ? 'time' : 's';
+  if (entry.kind === 'empty') return stopped(null, 'Enter ' + (isInput ? 'an input.' : 'a system.'), isInput ? (inputAs === 'time' ? 'Enter x(t) or X(s).' : 'Enter X(s) or X(ω).') : 'Enter H(s) or h(t).');
   const unfinished = 'The ' + name + ' cannot be read yet.';
   if (entry.kind === 'error') return stopped(null, unfinished, entry.message);
-  let domain: Domain = 's';
+  let domain: Domain = plain;
   try {
     if (entry.kind === 'roots') return { kind: 'exact', domain, signal: new Analysis(readRoots(entry, values, source)) };
-    domain = domainOf(entry.node) ?? (isInput ? 'time' : 's');
+    domain = domainOf(entry.node) ?? plain;
     return isInput ? readInputNode(entry.node, values, domain) : readSystemNode(entry.node, values, domain);
   } catch (error) {
     if (error instanceof EntryError) return stopped(domain, unfinished, error.message);
@@ -961,8 +970,8 @@ function numericPair(x: Reading, h: Reading): NumericSide | string {
   return throughFrequency(input, system);
 }
 
-export function solve({ input, system, values }: SolveRequest): Solution {
-  const x = read(input, values, 'input');
+export function solve({ input, system, values, inputAs }: SolveRequest): Solution {
+  const x = read(input, values, 'input', inputAs);
   const h = read(system, values, 'system');
   let y: Through | null = null;
   let numeric: NumericSide | null = null;
@@ -999,7 +1008,7 @@ export function solve({ input, system, values }: SolveRequest): Solution {
 
   return {
     input: x.kind === 'none' ? blankSide(x.domain, x.reason, x.notices) : x.kind === 'numeric' ? numericSide(x.domain, inputSide ?? x.side)
-      : exactSide(x.domain, x.signal, signalPicture(x.signal, 'x'), [...inputNotices(x.signal, trouble && trouble.kind), ...(x.domain === 'omega' ? causalNotice(x.signal) : [])]),
+      : exactSide(x.domain, x.signal, signalPicture(x.signal, 'x'), x.domain === 'omega' ? [...withoutFix(inputNotices(x.signal, trouble && trouble.kind)), ...causalNotice(x.signal)] : inputNotices(x.signal, trouble && trouble.kind)),
     system: h.kind === 'none' ? blankSide(h.domain, h.reason, h.notices) : h.kind === 'numeric' ? numericSide(h.domain, h.side)
       : exactSide(h.domain, h.signal, systemPicture(h.signal), systemNotices(h.signal, h.domain)),
     output,

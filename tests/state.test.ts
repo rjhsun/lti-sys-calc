@@ -6,6 +6,8 @@ test('a link brings back the same entries', () => {
   expect(fromHash(toHash(starting))).toEqual(starting);
   const roots = { ...starting, system: '', mode: 'roots' as const, poles: '-1\\mathrm{k},-2\\pm3j', zeros: '0', gain: '2.5', values: { '\\omega_{n}': -4.7e-6 } };
   expect(fromHash(toHash(roots))).toEqual(roots);
+  const impulse = { ...starting, input: '1', form: 'transform' as const };
+  expect(fromHash(toHash(impulse))).toEqual(impulse);
 });
 
 test('a link without entries is ignored', () => {

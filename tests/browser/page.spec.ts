@@ -63,6 +63,71 @@ test('the page says why there is no output', async ({ page }) => {
   await expect(page.locator('[data-row="time"] .cell[data-tone="output"] .cell-plot')).toBeVisible();
 });
 
+const inputLatex = (page: Page) => page.locator('#input-field math-field').evaluate((field) => (field as unknown as { value: string }).value);
+const inputAs = (page: Page, name: 'Time' | 'Transform') => page.getByRole('group', { name: 'Enter the input as' }).getByRole('button', { name });
+
+test('the input converts to a transform and back', async ({ page }) => {
+  const problems = await open(page, link({ input: 'e^{-at}u\\left(t\\right)', system: '\\frac{1}{s+1}', values: { a: 3 } }));
+  const output = page.locator('#output-formula');
+  const before = await output.innerText();
+  const slider = page.getByRole('slider', { name: 'a', exact: true });
+  await expect(slider).toBeVisible();
+
+  await inputAs(page, 'Transform').click();
+  await expect(inputAs(page, 'Transform')).toHaveAttribute('aria-pressed', 'true');
+  await expect(slider).toBeHidden();
+  expect(await inputLatex(page)).toBe('\\frac{1}{s+3}');
+  expect(await output.innerText()).toBe(before);
+
+  // Nothing was edited, so the letter and its value return.
+  await inputAs(page, 'Time').click();
+  await expect(slider).toBeVisible();
+  expect(await inputLatex(page)).toContain('-at');
+  expect(await output.innerText()).toBe(before);
+
+  // An edited transform converts afresh.
+  await enter(page, 'input-field', '1/(s+2)');
+  await expect(inputAs(page, 'Transform')).toHaveAttribute('aria-pressed', 'true');
+  await inputAs(page, 'Time').click();
+  expect(await inputLatex(page)).toBe('e^{-2t}u\\left(t\\right)');
+  await page.locator('#undo').click();
+  await expect(inputAs(page, 'Transform')).toHaveAttribute('aria-pressed', 'true');
+  expect(await inputLatex(page)).toContain('s+2');
+  expect(problems).toEqual([]);
+});
+
+test('a constant is an impulse once the input is a transform', async ({ page }) => {
+  await open(page, link({ input: 'u\\left(t\\right)', system: '\\frac{1}{s+1}' }));
+  await inputAs(page, 'Transform').click();
+  await enter(page, 'input-field', '1');
+  await expect(page.locator('#output-notices')).toContainText('Decays to zero');
+  await expect(page).toHaveURL(/x=1&d=s/);
+  await page.reload();
+  await page.locator('body.ready').waitFor();
+  await expect(inputAs(page, 'Transform')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#output-notices')).toContainText('Decays to zero');
+  await inputAs(page, 'Time').click();
+  expect(await inputLatex(page)).toContain('delta');
+});
+
+test('an input without a short transform leaves an empty field and a way back', async ({ page }) => {
+  await open(page, link({ input: 'e^{-t^2}', system: '\\frac{1}{s+1}' }));
+  await inputAs(page, 'Transform').click();
+  await expect(page.locator('#input-notices')).toContainText('press Time to go back');
+  expect(await inputLatex(page)).toBe('');
+  await expect(page.locator('#input-field math-field')).toBeFocused();
+  await page.keyboard.type('1/s');
+  await expect(page.locator('#output-notices')).toContainText('Settles to 1');
+  await inputAs(page, 'Time').click();
+  expect(await inputLatex(page)).toContain('u');
+  await page.locator('#undo').click();
+  await page.locator('#undo').click();
+  await expect(page.locator('#input-notices')).toContainText('press Time to go back');
+  await inputAs(page, 'Time').click();
+  // The editor adds braces of its own.
+  expect((await inputLatex(page)).replace('^{2}', '^2')).toBe('e^{-t^2}');
+});
+
 test('an unfinished entry says what is missing and keeps the last plots', async ({ page }) => {
   await open(page);
   await enter(page, 'system-field', '1/');

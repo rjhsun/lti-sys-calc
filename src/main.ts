@@ -5,6 +5,7 @@ import './views/plots.css';
 import './views/plane.css';
 import './style.css';
 import { convertLatexToMarkup } from 'mathlive';
+import { convertInput } from './entry/convert';
 import { mountField } from './entry/field';
 import type { Field } from './entry/field';
 import { entryLatex, entryNumber, entryRoots, timeFormulaLatex, transformLatex } from './entry/format';
@@ -12,10 +13,11 @@ import { mountKeypad } from './entry/keypad';
 import { EntryError, parse, parseList } from './entry/parse';
 import { magnitude, subtract } from './math/complex';
 import type { Complex } from './math/complex';
+import { domainOf } from './math/exact';
 import type { Factored } from './math/rational';
 import { addRoot, moveRoot, removeRoot, sliderNames, solve, systemFactored } from './math/solve';
 import { isMissing } from './model';
-import type { Domain, Entry, Interval, Notice, Side, Solution, Tone } from './model';
+import type { Domain, Entry, InputForm, Interval, Notice, Side, Solution, Tone } from './model';
 import { mountSliders } from './sliders';
 import { examples, fromHash, History, starting, toHash } from './state';
 import type { State } from './state';
@@ -93,9 +95,19 @@ function readRoots(): Entry {
 const inputEntry = () => read(state.input);
 const systemEntry = () => state.mode === 'roots' ? readRoots() : read(state.system);
 const sliderValues = () => new Map(Object.entries(state.values));
+/** The letter in the input decides. An entry without t, s or ω stays in the form it was in. */
+function formOf(input: Entry): InputForm {
+  try {
+    const domain = input.kind === 'formula' ? domainOf(input.node) : null;
+    return domain ? (domain === 'time' ? 'time' : 'transform') : state.form;
+  } catch {
+    return state.form;
+  }
+}
 /** Gives each letter in the entries a value and drops the values of other letters. */
 function settleValues() {
   const [input, system] = [inputEntry(), systemEntry()];
+  state.form = formOf(input);
   if (input.kind === 'error' || system.kind === 'error') return;
   for (const [each, value] of Object.entries(state.values)) remembered.set(each, value);
   state.values = Object.fromEntries(sliderNames(input, system).map((each) => [each, state.values[each] ?? remembered.get(each) ?? 1]));
@@ -445,6 +457,34 @@ function switchMode(mode: State['mode']) {
   showEntries();
   changed(true);
 }
+/** The state before each conversion, by what the conversion wrote. It returns when nothing was edited in between. */
+const keptInputs = new Map<string, State>();
+const keptInput = () => keptInputs.get(state.form + ' ' + state.input);
+function switchInput(form: InputForm) {
+  finishTyping();
+  typedAt = -Infinity;
+  settleValues();
+  if (state.form === form) return;
+  const before = structuredClone(state);
+  const kept = keptInput();
+  // The system can use the same letter. Once its slider has moved, the entry from before is another signal.
+  if (kept && Object.entries(kept.values).every(([each, value]) => (state.values[each] ?? value) === value)) {
+    state = { ...state, input: kept.input, values: { ...kept.values, ...state.values } };
+  } else state.input = convertInput(state.input, before.form, form, sliderValues()) ?? '';
+  state.form = form;
+  keptInputs.set(form + ' ' + state.input, before);
+  // The signal is the same, so leave the marked frequency alone.
+  if (state.input) followed = state.input;
+  showEntries();
+  changed(true);
+  if (!state.input) fields.input.focus();
+}
+/** Says why the field is empty after a conversion that did not work. */
+function emptiedNotice(): Notice | null {
+  if (state.input || !keptInput()?.input) return null;
+  const [name, back] = state.form === 'time' ? ['x(t)', 'Transform'] : ['X(s) or X(ω)', 'Time'];
+  return { level: 'stop', text: 'This input has no short formula here. Enter ' + name + ', or press ' + back + ' to go back.' };
+}
 function setAdding(next: typeof adding) {
   adding = next;
   byId('move-tool').setAttribute('aria-pressed', String(next === null));
@@ -590,7 +630,11 @@ function refresh() {
       sliders.update(names, state.values, refit);
       refit = false;
     }
-    solution = solve({ input, system, values });
+    const form = formOf(input);
+    if (!waiting) state.form = form;
+    solution = solve({ input, system, values, inputAs: form });
+    const emptied = emptiedNotice();
+    if (emptied) solution.input = { ...solution.input, notices: [emptied] };
     clearTimeout(settleLater);
     if (waiting) settleLater = window.setTimeout(settle, pause);
     const doubtful = tones.some((tone) => solution[tone].notices.some(({ level }) => level !== 'good'));
@@ -611,7 +655,9 @@ function refresh() {
       if (Math.abs(probe) > fast / margin || (probe !== 0 && Math.abs(probe) < slow * margin)) probe = Math.sqrt(slow * fast);
       followTone();
     }
-    typeset('input-label', name('input', solution.input.domain ?? 'time') + '=');
+    typeset('input-label', name('input', solution.input.domain ?? (form === 'time' ? 'time' : 's')) + '=');
+    byId('input-time').setAttribute('aria-pressed', String(form === 'time'));
+    byId('input-transform').setAttribute('aria-pressed', String(form === 'transform'));
     typeset('system-label', name('system', solution.system.domain ?? 's') + '=');
     showNotices('input', solution.input.notices);
     showNotices('system', solution.system.notices);
@@ -691,6 +737,7 @@ function draw() {
 byId('mode-formula').addEventListener('click', () => switchMode('formula'));
 byId('mode-roots').addEventListener('click', () => switchMode('roots'));
 for (const as of ['time', 'transform'] as const) {
+  byId('input-' + as).addEventListener('click', () => switchInput(as));
   byId('output-' + as).addEventListener('click', () => {
     outputAs = as;
     byId('output-time').setAttribute('aria-pressed', String(as === 'time'));

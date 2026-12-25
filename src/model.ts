@@ -83,6 +83,8 @@ export interface Notice {
 }
 
 export type Domain = 'time' | 's' | 'omega';
+/** How the input is entered. It decides only what an entry without t, s or ω stands for. */
+export type InputForm = 'time' | 'transform';
 
 /** Everlasting terms hold for all time. Each switched group starts at its delay, with modes counted from there. */
 export interface TimeFormula {
@@ -109,6 +111,8 @@ export type Entry = { kind: 'empty' } | { kind: 'error'; message: string } | { k
 export interface SolveRequest {
   input: Entry;
   system: Entry;
+  /** What a constant input is. Left out, it is x(t). */
+  inputAs?: InputForm;
   /** Slider values by variable name. */
   values: ReadonlyMap<string, number>;
 }

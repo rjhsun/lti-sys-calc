@@ -39,6 +39,16 @@ const y = (solution: Solution, t: number) => present(solution.output.picture.tim
 const texts = (side: Side) => side.notices.map(({ text }) => text);
 const notice = (side: Side, part: string | RegExp) => side.notices.find(({ text }) => typeof part === 'string' ? text.includes(part) : part.test(text));
 
+test('impulses in ω give an exact output and no offer of u(t)', () => {
+  const { input, output } = run('\\pi\\delta(\\omega-5)+\\pi\\delta(\\omega+5)', '\\frac{10}{s+10}');
+  expect(output.timeFormula!.everlasting).toHaveLength(2);
+  expect(input.notices.some(({ fix }) => fix)).toBe(false);
+  expect(y(run('\\pi\\delta(\\omega-5)+\\pi\\delta(\\omega+5)', '\\frac{10}{s+10}'), 0.3).re)
+    .toBeCloseTo(y(run('\\cos(5t)', '\\frac{10}{s+10}'), 0.3).re, 12);
+  // A pole at the tone still leaves no output.
+  expect(run('\\pi\\delta(\\omega-2)+\\pi\\delta(\\omega+2)', '\\frac{1}{s^2+4}').output.notices[0].level).toBe('stop');
+});
+
 describe('answers known by hand', () => {
   const cases: [string, string, (t: number) => number][] = [
     ['u(t)', '\\frac{1}{1+(1k)(1u)s}', (t) => 1 - Math.exp(-1000 * t)],

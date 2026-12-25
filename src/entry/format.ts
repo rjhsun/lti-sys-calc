@@ -2,7 +2,7 @@
 import { multiply } from '../math/complex';
 import type { Complex } from '../math/complex';
 import type { Factored, Mode } from '../math/rational';
-import type { TimeFormula } from '../model';
+import type { SpectralLine, TimeFormula } from '../model';
 
 const minus = '−';
 const prefixNames: Record<number, string> = { [-12]: 'p', [-9]: 'n', [-6]: 'μ', [-3]: 'm', 3: 'k', 6: 'M', 9: 'G', 12: 'T' };
@@ -345,9 +345,9 @@ function productLatex(lead: string, factors: readonly Factor[], loose: boolean):
 }
 
 /** The size of a rate, frequency or delay, noted so that different ones cannot print alike. */
-function markedSize(kind: string, value: number, digits: number, printed?: Printed, floor = 0): string {
-  const size = sizeLatex(Math.abs(value), digits, 'display');
-  printed?.note(kind + Math.sign(value) + size, { re: value, im: 0 }, floor);
+function markedSize(kind: string, value: number, digits: number, { printed, style }: Writing, floor = 0): string {
+  const size = sizeLatex(Math.abs(value), digits, style);
+  printed.note(kind + Math.sign(value) + size, { re: value, im: 0 }, floor);
   return size;
 }
 
@@ -394,6 +394,14 @@ export function entryLatex(system: Factored, digits = 4): string {
   return signedSum([fractionLatex(system, options)]);
 }
 
+/** A transform for the entry field. */
+export function transformEntry(pieces: readonly Factored[], variable: 's' | 'jω', digits: number): string | null {
+  const present = pieces.filter(({ gain }) => gain.re || gain.im);
+  if (present.length > 4) return null;
+  const options: FractionOptions = { variable, digits, gainDigits: digits, style: 'entry', alone: present.length === 1 };
+  return signedSum(present.map((piece) => fractionLatex(piece, options))) || '0';
+}
+
 export function transformLatex(pieces: readonly Factored[], variable: 's' | 'jω' = 's'): string | null {
   const present = pieces.filter(({ gain }) => gain.re || gain.im);
   if (present.length > 4) return null;
@@ -416,6 +424,7 @@ interface Writing {
   amplitude: number;
   printed: Printed;
   blurredAmplitudes: boolean;
+  style: Style;
 }
 
 /** Adds up modes that share their exponent and power of t. */
@@ -433,18 +442,28 @@ function mergeModes(modes: readonly Mode[]): Mode[] {
 /** t, or t − delay. The wrapped form is for use inside a product. */
 function timeLatex(delay: number, writing: Writing): { plain: string; wrapped: string } {
   if (!delay) return { plain: 't', wrapped: 't' };
-  const plain = 't' + (delay > 0 ? '-' : '+') + markedSize('delay', delay, writing.rate, writing.printed);
+  const plain = 't' + (delay > 0 ? '-' : '+') + markedSize('delay', delay, writing.rate, writing);
   return { plain, wrapped: '\\left(' + plain + '\\right)' };
 }
 
 /** A decay rate or a frequency times the time. */
 function scaledTime(kind: string, factor: number, delay: number, writing: Writing, floor: number): string {
-  const size = markedSize(kind, factor, writing.rate, writing.printed, floor);
-  return (size === '1' ? '' : size) + timeLatex(delay, writing).wrapped;
+  const size = markedSize(kind, factor, writing.rate, writing, floor);
+  return join(size === '1' ? '' : size, timeLatex(delay, writing).wrapped);
 }
 
 /** Rounding noise in one part of an exponent grows with the size of the whole. */
 const noiseFloor = ({ re, im }: Complex) => 1e-12 * Math.hypot(re, im);
+
+/** A phase without its sign. Entries take radians, with the common angles as fractions of π. */
+function phaseLatex(degrees: number, digits: number, style: Style): string {
+  if (style === 'display') return sizeLatex(degrees, digits, style) + '^\\circ';
+  for (const part of [2, 3, 4, 6]) {
+    const times = Math.round(degrees * part / 180);
+    if (times && Math.abs(degrees - times * 180 / part) < 1e-9) return '\\frac{' + (times === 1 ? '' : times) + '\\pi}{' + part + '}';
+  }
+  return sizeLatex(degrees * Math.PI / 180, digits, style);
+}
 
 /** 2·|c|·cos(ωt + angle of c), which is what a conjugate pair adds up to. */
 function wave(c: Complex, a: Complex, delay: number, writing: Writing): { negative: boolean; text: string } {
@@ -460,7 +479,7 @@ function wave(c: Complex, a: Complex, delay: number, writing: Writing): { negati
   const negative = (half || near(90)) !== flipped;
   const phase = quarter || half || near(0)
     ? ''
-    : (degrees < 0 ? '-' : '+') + sizeLatex(Math.abs(degrees), writing.amplitude, 'display') + '^\\circ';
+    : (degrees < 0 ? '-' : '+') + phaseLatex(Math.abs(degrees), writing.amplitude, writing.style);
   const scaled = scaledTime('frequency', a.im, delay, writing, noiseFloor(a));
   const time = timeLatex(delay, writing);
   const argument = scaled === time.wrapped && !phase ? time.plain : scaled + phase;
@@ -474,10 +493,10 @@ function exponential(a: Complex, delay: number, writing: Writing): string {
   const floor = noiseFloor(a);
   const sign = (value: number) => (value < 0 ? '-' : '');
   if (!im) return 'e^{' + sign(re) + scaledTime('decay', re, delay, writing, floor) + '}';
-  if (!re) return 'e^{' + sign(im) + 'j' + scaledTime('frequency', im, delay, writing, floor) + '}';
-  markedSize('decay', re, writing.rate, writing.printed, floor);
-  markedSize('frequency', im, writing.rate, writing.printed, floor);
-  return 'e^{' + complexLatex(a, writing.rate, 'display').text + timeLatex(delay, writing).wrapped + '}';
+  if (!re) return 'e^{' + sign(im) + join('j', scaledTime('frequency', im, delay, writing, floor)) + '}';
+  markedSize('decay', re, writing.rate, writing, floor);
+  markedSize('frequency', im, writing.rate, writing, floor);
+  return 'e^{' + complexLatex(a, writing.rate, writing.style).text + timeLatex(delay, writing).wrapped + '}';
 }
 
 /** What a term adds up, kept to find the ones that nearly cancel. */
@@ -511,15 +530,15 @@ function modeTerms(modes: readonly Mode[], delay: number, writing: Writing): Sig
     if (partner >= 0) {
       const other = waiting.splice(partner, 1)[0];
       if (mode.a.im < 0) mode = other;
-      const amplitude = sizeLatex(2 * size, writing.amplitude, 'display');
+      const amplitude = sizeLatex(2 * size, writing.amplitude, writing.style);
       const { negative, text } = wave(mode.c, mode.a, delay, writing);
       const { re } = mode.a;
       const decay = re ? 'e^{' + (re < 0 ? '-' : '') + scaledTime('decay', re, delay, writing, noiseFloor(mode.a)) + '}' : '';
-      terms.push({ negative, text: (amplitude === '1' ? '' : amplitude) + t + decay + text });
+      terms.push({ negative, text: join(amplitude === '1' ? '' : amplitude, t, decay, text) });
       shares.push({ amplitude: { re: 2 * mode.c.re, im: 2 * mode.c.im }, a: mode.a, n: mode.n, paired: true });
     } else {
-      const c = complexLatex(mode.c, writing.amplitude, 'display');
-      terms.push({ negative: c.negative, text: (c.text === '1' ? '' : c.text) + t + exponential(mode.a, delay, writing) });
+      const c = complexLatex(mode.c, writing.amplitude, writing.style);
+      terms.push({ negative: c.negative, text: join(c.text === '1' ? '' : c.text, t, exponential(mode.a, delay, writing)) });
       shares.push({ amplitude: mode.c, a: mode.a, n: mode.n, paired: false });
     }
   }
@@ -534,7 +553,7 @@ interface Weight {
 
 function impulseTerms(weights: readonly Weight[], delay: number, writing: Writing): Signed[] {
   return weights.map(({ weight, order }) => {
-    const c = complexLatex(weight, writing.amplitude, 'display');
+    const c = complexLatex(weight, writing.amplitude, writing.style);
     const delta = '\\delta' + (order < 3 ? '\'\''.slice(0, order) : '^{(' + order + ')}');
     const text = (c.text === '1' ? '' : c.text) + delta + '\\left(' + timeLatex(delay, writing).plain + '\\right)';
     return { negative: c.negative, text };
@@ -562,10 +581,11 @@ function groupByDelay(parts: TimeFormula['switched']) {
 const orOne = (term: Signed): Signed => ({ ...term, text: term.text || '1' });
 
 /** Terms that are switched by one step function. Several share a bracket. */
-function stepped(terms: readonly Signed[], argument: string): Signed {
+function stepped(terms: readonly Signed[], argument: string, style: Style): Signed {
   const step = 'u\\left(' + argument + '\\right)';
-  if (terms.length === 1) return { negative: terms[0].negative, text: terms[0].text + step };
-  return { negative: false, text: '\\left[' + signedSum(terms.map(orOne)) + '\\right]' + step };
+  if (terms.length === 1) return { negative: terms[0].negative, text: join(terms[0].text, step) };
+  const [open, close] = style === 'entry' ? '()' : '[]';
+  return { negative: false, text: '\\left' + open + signedSum(terms.map(orOne)) + '\\right' + close + step };
 }
 
 const sameExponent = (a: Complex, b: Complex) => distance(a, b) <= 1e-7 * Math.hypot(a.re, a.im);
@@ -675,7 +695,8 @@ function roundingGrows(lasting: readonly Mode[], groups: readonly Group[], digit
   return false;
 }
 
-export function timeFormulaLatex(formula: TimeFormula): string | null {
+/** Without digits it takes as many as it needs to look at. An entry gets a fixed number, and the phases in radians. */
+export function timeFormulaLatex(formula: TimeFormula, entryDigits?: number): string | null {
   const everlasting = mergeModes(formula.everlasting);
   const groups = groupByDelay(formula.switched).map(({ delay, modes, impulses }) => ({
     delay,
@@ -698,15 +719,16 @@ export function timeFormulaLatex(formula: TimeFormula): string | null {
       impulses: impulses.filter(({ weight }) => counts(weight)),
     })));
 
-  return legible((rate, amplitude) => {
-    const writing: Writing = { rate, amplitude, printed: new Printed(), blurredAmplitudes: false };
+  const style = entryDigits ? 'entry' : 'display';
+  const write = (rate: number, amplitude: number): Attempt => {
+    const writing: Writing = { rate, amplitude, printed: new Printed(), blurredAmplitudes: false, style };
     const terms = modeTerms(lasting, 0, writing).map(orOne);
     let count = terms.length;
     for (const { delay, modes } of endings) {
       const ended = modeTerms(modes, 0, writing);
       count += ended.length;
-      const end = delay ? (delay < 0 ? '-' : '') + markedSize('delay', delay, rate, writing.printed) : '';
-      terms.push(stepped(ended, end + '-t'));
+      const end = delay ? (delay < 0 ? '-' : '') + markedSize('delay', delay, rate, writing) : '';
+      terms.push(stepped(ended, end + '-t', style));
     }
     for (const { delay, modes, impulses } of kept) {
       const shown = impulseTerms(impulses, delay, writing);
@@ -714,10 +736,21 @@ export function timeFormulaLatex(formula: TimeFormula): string | null {
       count += shown.length + switched.length;
       terms.push(...shown);
       if (!switched.length) continue;
-      terms.push(stepped(switched, timeLatex(delay, writing).plain));
+      terms.push(stepped(switched, timeLatex(delay, writing).plain, style));
     }
     if (count > 10) return { text: null, blurredRates: false, blurredAmplitudes: false };
     if (roundingGrows(lasting, kept, amplitude)) writing.blurredAmplitudes = true;
     return { text: signedSum(terms) || '0', blurredRates: writing.printed.blurred, blurredAmplitudes: writing.blurredAmplitudes };
-  });
+  };
+  return entryDigits ? write(entryDigits, entryDigits).text : legible(write);
+}
+
+/** Everlasting tones as impulses in ω. W·e^(jω₀t) becomes 2πW·δ(ω − ω₀). */
+export function linesEntry(lines: readonly SpectralLine[], digits: number): string | null {
+  if (lines.length > 6) return null;
+  return signedSum([...lines].sort((a, b) => b.omega - a.omega).map(({ omega, weight }) => {
+    const c = complexLatex({ re: 2 * weight.re, im: 2 * weight.im }, digits, 'entry');
+    const shift = omega ? (omega > 0 ? '-' : '+') + sizeLatex(Math.abs(omega), digits, 'entry') : '';
+    return { negative: c.negative, text: join(c.text === '1' ? '' : c.text, '\\pi\\delta\\left(\\omega' + shift + '\\right)') };
+  })) || '0';
 }

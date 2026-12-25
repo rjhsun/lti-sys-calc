@@ -83,7 +83,7 @@ function rootSentences(marks: readonly Mark[], kind: RootKind, named: boolean, m
   return [...groups].map(([from, roots]) => word + from + ' at ' + (more ? rootsText(roots).replace(' and ', ', ') : rootsText(roots)) + more + '.');
 }
 
-/** Says in words what the picture shows. */
+/** Says in words what the picture shows. The input and the output leave out where they converge, as their maps do. */
 export function planeSummary(view: PlaneView, limit = Infinity, tone?: Tone): string {
   const { roc, dots } = view;
   const named = tone === 'output';
@@ -96,7 +96,7 @@ export function planeSummary(view: PlaneView, limit = Infinity, tone?: Tone): st
   const parts = [...(poles.length ? poles : ['No poles.']), ...zeros];
   if (view.zerosUnlisted) parts.push('Some zeros are not shown.');
   if (dots.length) parts.push('Everlasting exponentials at ' + rootsText(dots.slice(0, 12)) + (dots.length > 12 ? ' and more.' : '.'));
-  if (roc) {
+  if (roc && tone !== 'input' && tone !== 'output') {
     const { lower, upper } = roc;
     const low = Number.isFinite(lower);
     const high = Number.isFinite(upper);

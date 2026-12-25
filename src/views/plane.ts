@@ -236,18 +236,20 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
 
   function drawBack({ view, probe, vectors }: PlaneState) {
     const { width, height, limit, scale, x0, y0 } = frame;
+    // Only the system shows where its transform converges, since that tells whether it is stable.
+    const region = options.tone === 'system';
     const [from, to] = rocSpan(view);
     let html = '';
-    if (to > from) html += '<path class="plane-roc" d="' + hatch(from, to, height) + '"/>';
+    if (region && to > from) html += '<path class="plane-roc" d="' + hatch(from, to, height) + '"/>';
     const sigmas = axisTicks((16 - x0) / scale, (width - 26 - x0) / scale, width < 240 ? 3 : 5).filter(({ value }) => value);
     const omegas = axisTicks((22 - y0) / scale, (y0 - 22) / scale, height < 180 ? 3 : 5).filter(({ value }) => value);
     html += '<path class="plane-grid" d="' + gridLines(sigmas, omegas) + '"/>';
-    if (view.roc) {
+    if (region && view.roc) {
       const edges = [view.roc.lower, view.roc.upper].map(xOf).filter((x) => x > 0 && x < width && Math.abs(x - x0) > 1);
       html += '<path class="plane-edge" d="' + edges.map((x) => lineAt(x, 0, x, height)).join('') + '"/>';
     }
     html += '<path class="plane-axis" d="' + lineAt(0, y0, width, y0) + '"/>'
-      + '<path class="plane-axis plane-omega" data-inside="' + (view.roc ? converges(view, 0) : '') + '" d="' + lineAt(x0, 0, x0, height) + '"/>';
+      + '<path class="plane-axis plane-omega" data-inside="' + (!region || (view.roc ? converges(view, 0) : '')) + '" d="' + lineAt(x0, 0, x0, height) + '"/>';
     const big = large();
     const text = (words: string, x: number, y: number): Box => boxAround({ x, y: y - 4 }, words.length * (big ? 3.7 : 3.1), big ? 6 : 5);
     html += textAt(x0 + 9, big ? 16 : 12, 'jω', 'plane-name', 'start') + textAt(width - 6, y0 - 6, 'σ', 'plane-name', 'end');

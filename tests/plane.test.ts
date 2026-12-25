@@ -93,6 +93,8 @@ describe('words', () => {
   });
   test('cover pictures without roots', () => {
     expect(planeSummary(viewFrom([], [], 1, 2))).toBe('No poles. No zeros. Converges everywhere.');
+    expect(planeSummary(viewFrom([], [], 1, 2), 5, 'system')).toContain('Converges');
+    for (const tone of ['input', 'output'] as const) expect(planeSummary(viewFrom([], [], 1, 2), 5, tone)).not.toContain('Converges');
     expect(planeSummary({ poles: [], zeros: [], roc: null, dots: pair(0, 5), at: null })).toBe('No poles. No zeros. Everlasting exponentials at ±5j.');
   });
   test('know the inside of the region', () => {

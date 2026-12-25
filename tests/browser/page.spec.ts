@@ -286,19 +286,24 @@ test('the toolbar places a pole on a system map that is folded away or behind an
   await expect(page.locator('#add-zero')).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('each map hatches its own region of convergence', async ({ page }) => {
+test('only the system map hatches its region of convergence', async ({ page }) => {
   await open(page, link({ input: 'e^{-\\left|t\\right|}', system: '\\frac{1}{s+3}' }));
-  const span = (tone: string) => page.locator('[data-row="plane"] .cell[data-tone="' + tone + '"]').evaluate((cell) => {
+  const map = (tone: string) => page.locator('[data-row="plane"] .cell[data-tone="' + tone + '"]');
+  const reach = () => map('system').evaluate((cell) => {
     const [hatch, axis, all] = ['.plane-roc', '.plane-omega', '.plane-marks'].map((name) => cell.querySelector(name)!.getBoundingClientRect());
-    return { left: hatch.left - axis.left, right: hatch.right - axis.left, end: all.right - axis.left, height: all.height };
+    return { left: hatch.left - axis.left, end: hatch.right - all.right };
   });
-  // The input converges in a strip about jω, the system from −3 to the right.
-  const [input, system] = [await span('input'), await span('system')];
-  expect(input.left).toBeLessThan(-3);
-  expect(input.right).toBeCloseTo(-input.left, -0.5);
-  // A map with more height has a larger scale.
-  expect(system.left / system.height / (input.left / input.height)).toBeCloseTo(3, 0);
-  expect(Math.abs(system.right - system.end)).toBeLessThan(2);
+  const { left, end } = await reach();
+  expect(left).toBeLessThan(-10);
+  expect(Math.abs(end)).toBeLessThan(2);
+  for (const tone of ['input', 'output']) {
+    await expect(map(tone).locator('.plane-omega')).toHaveAttribute('data-inside', 'true');
+    await expect(map(tone).locator('.plane-roc, .plane-edge')).toHaveCount(0);
+  }
+  // An unstable system leaves the jω axis outside.
+  await enter(page, 'system-field', '1/(s-3)');
+  await expect(map('system').locator('.plane-omega')).toHaveAttribute('data-inside', 'false');
+  await expect.poll(async () => (await reach()).left).toBeGreaterThan(10);
 });
 
 test('Fit all undoes the zoom of every row', async ({ page }) => {

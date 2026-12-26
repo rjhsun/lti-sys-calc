@@ -81,13 +81,31 @@ export function mountSliders(hosts: Hosts, onChange: (name: string, value: numbe
       const raw = row.low + (row.high - row.low) * Number(range.value) / steps;
       return Number(raw.toPrecision(4)) || 0;
     };
+    // A swipe that begins on the slider sets a value before the browser takes it for a scroll. Put the old one back then.
+    let before: number | null = null;
+    let scrolled = false;
+    range.addEventListener('pointerdown', () => {
+      before = row.value;
+      scrolled = false;
+    });
+    range.addEventListener('keydown', () => { scrolled = false; });
+    range.addEventListener('pointercancel', () => {
+      scrolled = true;
+      if (before === null) return;
+      show(name, row, before);
+      onChange(name, before, true);
+    });
     range.addEventListener('input', () => {
+      if (scrolled) {
+        show(name, row, row.value);
+        return;
+      }
       const next = fromRange();
       box.value = numberText(next, 4).replace(/\s/g, '');
       range.setAttribute('aria-valuetext', numberText(next));
       onChange(name, next, false);
     });
-    range.addEventListener('change', () => onChange(name, fromRange(), true));
+    range.addEventListener('change', () => { if (!scrolled) onChange(name, fromRange(), true); });
     const commit = () => {
       const next = readValue(box.value);
       if (next === null) {

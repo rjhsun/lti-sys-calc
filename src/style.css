@@ -43,9 +43,11 @@ main { --gutter: 2.7rem; flex: 1; display: flex; flex-direction: column; gap: 0.
 .entry > header { display: flex; align-items: center; gap: 0.6rem; min-height: 1.75rem; }
 .entry h2 { margin: 0; font-size: 1.02rem; font-weight: 660; color: var(--tone-text); }
 .entry-row { display: flex; align-items: center; gap: 0.45rem; min-height: 3.4rem; }
-/* Next to a list of poles and zeros the others keep their own height. */
-.entries:has(#roots-rows:not([hidden])) :is([data-tone="input"] .entry-row, .result, .operator) { align-self: start; }
-.entries:has(#roots-rows:not([hidden])) .operator { display: grid; place-items: center; height: 3.4rem; }
+/* Next to a list of poles and zeros the others keep their own height. Phones stack them instead. */
+@media (min-width: 44.01rem) {
+  .entries:has(#roots-rows:not([hidden])) :is([data-tone="input"] .entry-row, .result, .operator) { align-self: start; }
+  .entries:has(#roots-rows:not([hidden])) .operator { line-height: 3.4rem; }
+}
 .entry-label { position: relative; flex: none; color: var(--muted); font-size: 1.05rem; }
 /* A thin line marks what can be typed in. */
 .entry-field { flex: 1; align-self: stretch; display: flex; flex-direction: column; justify-content: center; min-width: 0; border-bottom: 1px solid var(--edge); cursor: text; }
@@ -166,18 +168,22 @@ kbd { padding: 0.05rem 0.3rem; border: 1px solid var(--stroke); border-radius: 0
 @media (max-width: 77rem) {
   .add-tools span { display: none; }
 }
+/* Under a map that is wide enough they do fit. */
+@media (min-width: 60rem) and (max-width: 70rem) {
+  .add-tools span, .cell:not(.enlarged) .add-tools #remove-root span { display: inline; }
+}
 @media (max-width: 70rem) {
-  /* The name, the view and three tools do not fit in one line. */
-  .add-tools { top: auto; right: 0.2rem; bottom: 0.2rem; }
-  .add-tools button:not([aria-pressed="true"]) { background: var(--figure); }
-  .cell[data-tone="system"] .plane-notes { bottom: 3.1rem; }
+  /* The name, the view and three tools do not fit in one line, so the tools stand under the map. All maps end there, since they share one scale. */
+  main { --below: 1.8rem; }
+  .row[data-row="plane"] { min-height: 13.8rem; }
+  .row[data-row="plane"] .cell-plot { bottom: var(--below); }
+  .row[data-row="plane"] :is(.add-tools, .view-angles, .whole-surface) { top: auto; bottom: 0; }
+  .add-tools { right: 0.2rem; }
+  .whole-surface { right: 0.4rem; }
 }
 /* Three titles with their buttons only just fit. */
 @media (min-width: 60.01rem) and (max-width: 70rem) {
   .copy span { display: none; }
-}
-@media (max-width: 64rem) {
-  .whole-surface { top: auto; right: 0.4rem; bottom: 0.2rem; }
 }
 
 /* Tablets keep cause and effect side by side. Only the output formula moves below the entries. */
@@ -193,7 +199,7 @@ kbd { padding: 0.05rem 0.3rem; border: 1px solid var(--stroke); border-radius: 0
   .row, .row[data-row="plane"] { flex: none; min-height: 0; }
   .cells { flex: none; }
   .cell { height: 9.5rem; }
-  .row[data-row="plane"] .cell { height: 14rem; }
+  .row[data-row="plane"] .cell { height: calc(14rem + var(--below)); }
   .row.has-enlarged .cell.enlarged { height: 75dvh; }
   .plots { gap: 0.8rem; }
 }
@@ -209,10 +215,9 @@ kbd { padding: 0.05rem 0.3rem; border: 1px solid var(--stroke); border-radius: 0
   .entries, .cells { grid-template-columns: minmax(0, 1fr); }
   .entry, .entry[data-tone="output"] { display: flex; flex-direction: column; grid-area: auto; margin: 0; }
   .operator { display: none; }
-  .add-tools { top: 0.2rem; right: 2.3rem; bottom: auto; }
-  .add-tools button:not([aria-pressed="true"]) { background: none; }
+  main { --below: 0rem; }
+  .row[data-row="plane"] .add-tools { top: 0.2rem; right: 2.3rem; bottom: auto; }
   .add-tools span { display: inline; }
-  .cell[data-tone="system"] .plane-notes { bottom: 0.3rem; }
   .row[data-row="plane"] .cell { height: 12.5rem; }
   .row[data-row="plane"] .cell[data-tone="system"] { height: 18rem; }
   /* While a pole or slider moves, the output floats over the page. Its place in the page stays. */
@@ -254,19 +259,23 @@ kbd { padding: 0.05rem 0.3rem; border: 1px solid var(--stroke); border-radius: 0
   .add-tools span { display: none; }
 }
 @media (max-width: 22rem) {
-  .add-tools { top: auto; right: 0.2rem; bottom: 0.2rem; }
-  .add-tools button:not([aria-pressed="true"]) { background: var(--figure); }
-  .cell[data-tone="system"] .plane-notes { bottom: 3.1rem; }
+  .row[data-row="plane"] .add-tools { top: auto; right: 0.2rem; bottom: 0; }
+  .row[data-row="plane"] [data-tone="system"] .cell-plot { bottom: 2.8rem; }
 }
 @media (min-width: 60.01rem) and (max-width: 70rem) {
   .entry > header { gap: 0.25rem; }
   .entry .segments button { padding-inline: 0.4rem; }
 }
 @media (pointer: coarse) and (min-width: 70.01rem), (pointer: coarse) and (min-width: 22.01rem) and (max-width: 44rem) {
-  .add-tools { top: 0.05rem; right: 3rem; }
+  .row[data-row="plane"] .add-tools { top: 0.05rem; right: 3rem; }
 }
 @media (pointer: coarse) {
-  .whole-surface { top: auto; right: 0.4rem; bottom: 0.2rem; }
+  .row[data-row="plane"] .whole-surface { top: auto; right: 0.4rem; bottom: 0.2rem; }
+}
+@media (pointer: coarse) and (min-width: 44.01rem) and (max-width: 70rem) {
+  main { --below: 2.8rem; height: auto; min-height: calc(100dvh - 2.8rem); }
+  .row[data-row="plane"] { min-height: 17rem; }
+  .row[data-row="plane"] .whole-surface { bottom: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .plots .cell-plot { transition: opacity 0.15s; }

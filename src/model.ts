@@ -48,6 +48,10 @@ export interface SpectrumView {
   knots: (lo: number, hi: number) => number[];
   /** Frequencies where the density is infinite, because a pole sits on the jω axis there. */
   singular?: readonly number[];
+  /** The phase in degrees with its full turns, for one fraction. It starts from the integrators and follows every root from there. */
+  phase?: (omega: number) => number;
+  /** Frequencies where the slope of the magnitude changes. The range in dB reaches them. */
+  corners?: readonly number[];
   approximate: boolean;
 }
 

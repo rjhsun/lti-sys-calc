@@ -139,9 +139,11 @@ export function refine(samples: Samples, f: Curve, { pixel, within: [lo, hi], tu
 /**
  * Removes the full turns between neighbors, working outward from the anchor.
  * Where the angle turns too fast to follow it stays between −turn/2 and turn/2, or goes blank once it has left that range.
+ * When the angle is known roughly, that settles the full turns everywhere.
  * A two sided curve belongs to an axis with zero in the middle. It stays whole there: when one side is lost, both stay wrapped.
  */
-export function unwrap(samples: Samples, turn: number, anchor: number, twoSided = false): Samples {
+export function unwrap(samples: Samples, turn: number, anchor: number, twoSided = false, known: Curve | null = null): Samples {
+  if (known) return { ...samples, y: samples.y.map((value, i) => value + turn * Math.round((known(samples.u[i]) - value) / turn)) };
   const y = [...samples.y];
   const size = y.length;
   let start = samples.u.findIndex((u, i) => u >= anchor && !Number.isNaN(y[i]));

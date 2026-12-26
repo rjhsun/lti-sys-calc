@@ -34,6 +34,8 @@ export interface PlaneOptions {
   /** Runs on a double click. Without it the map asks for a limit that shows its own roots. */
   onFit?: () => void;
   onMove?: (kind: RootKind, index: number, to: Complex, done: boolean) => void;
+  /** A move ended where it began, so everything goes back to what it was. */
+  onCancel?: () => void;
   onAdd?: (kind: RootKind, at: Complex) => void;
   onRemove?: (kind: RootKind, index: number) => void;
 }
@@ -61,6 +63,8 @@ interface Hold {
   start: Complex;
   real: boolean;
   by: 'pointer' | 'key';
+  /** A move has gone out. From then on the page knows which root it is, even while that root is cancelled. */
+  sent: boolean;
 }
 interface Press {
   id: number;
@@ -72,7 +76,11 @@ interface Press {
   moved: boolean;
   timer: number;
 }
-export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(state: PlaneState): void } {
+export function mountPlane(host: HTMLElement, options: PlaneOptions): {
+  update(state: PlaneState): void;
+  release(): void;
+  shows(view: PlaneView, limit: number): boolean;
+} {
   const box = document.createElement('div');
   box.className = 'plane-view';
   box.dataset.tone = options.tone;
@@ -527,7 +535,7 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
     return kind === 'pole' ? state.view.poles.map(({ at }) => at) : [...state.view.zeros];
   }
   function take(mark: Mark, by: Hold['by']) {
-    hold = { kind: mark.kind, at: mark.at, start: mark.at, real: isReal(mark.at), by };
+    hold = { kind: mark.kind, at: mark.at, start: mark.at, real: isReal(mark.at) && mark.count < 2, by, sent: false };
     steady.holds += 1;
   }
   function send(to: Complex, done: boolean) {
@@ -536,12 +544,22 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
     const index = nearestIndex(rootsOf(hold.kind), hold.at);
     const same = to.re === hold.at.re && to.im === hold.at.im;
     hold.at = to;
-    if (index >= 0 && (done || !same)) options.onMove?.(hold.kind, index, to, done);
+    if ((index >= 0 || hold.sent) && (done || !same)) {
+      hold.sent = true;
+      options.onMove?.(hold.kind, index, to, done);
+    }
     redraw();
   }
   function letGo(to?: Complex) {
     if (!hold) return;
-    send(to ?? hold.at, true);
+    const at = to ?? hold.at;
+    if (options.onCancel && at.re === hold.start.re && at.im === hold.start.im) options.onCancel();
+    else send(at, true);
+    drop();
+  }
+  /** Ends a hold without a word to the page. */
+  function drop() {
+    if (!hold) return;
     hold = null;
     steady.holds -= 1;
     // Every map may now take up the scale that waited.
@@ -674,7 +692,7 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
       if (press.on.kind === 'root' && !state.removing) take(press.on.mark, 'pointer');
     }
     const target = { x: point.x + press.offset.x, y: point.y + press.offset.y };
-    if (hold) send(valueAt(target, hold.real), false);
+    if (hold) send(apart(target, placeOf(hold.start)) < 1.5 ? hold.start : valueAt(target, hold.real), false);
     else if (press.on.kind === 'probe') sendProbe(target, false);
   });
 
@@ -929,6 +947,22 @@ export function mountPlane(host: HTMLElement, options: PlaneOptions): { update(s
   steady.maps.add(redraw);
 
   return {
+    /** Lets go of a root when the entries change under it. */
+    release() {
+      if (!hold) return;
+      drop();
+      endPress();
+    },
+    /** Whether every root would be on a map of this scale. */
+    shows(view, limit) {
+      if (size.width < 40 || size.height < 40) return true;
+      const { x0, y0, scale } = frameOf(size.width, size.height, limit, axisShare(view));
+      const margin = 8;
+      return [...view.poles.map(({ at }) => at), ...view.zeros].every(({ re, im }) => {
+        const [x, y] = [x0 + re * scale, y0 - im * scale];
+        return x >= margin && x <= size.width - margin && y >= margin && y <= size.height - margin;
+      });
+    },
     update(next) {
       if (state && (Object.keys(next) as (keyof PlaneState)[]).every((key) => next[key] === state![key])) return;
       if (next.view !== state?.view) {

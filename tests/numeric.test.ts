@@ -497,6 +497,11 @@ describe('poles that cancel, and poles that do not', () => {
     expect(y.lines(3).map(({ omega, weight }) => [omega, Number(weight.re.toFixed(9))])).toEqual([[-2, -0.0625], [0, 0.125], [2, -0.0625]]);
     const square = spectrumOf(inputOf('\\operatorname{square}(t)u(t)'));
     expect(square.singular!.filter((omega) => omega > 0 && omega < 6).map((omega) => Math.round(omega))).toEqual([1, 3, 5]);
+    // A pole that is not listed would set the scale of the plot.
+    const known = new Set(square.singular);
+    const others = square.knots(0, 300).filter((omega) => !known.has(omega));
+    expect(square.singular!.length).toBeGreaterThan(300);
+    expect(Math.max(...others.map((omega) => Math.hypot(square.at!(omega).re, square.at!(omega).im)))).toBeLessThan(10);
     expect(square.at!(3).re).toBe(Infinity);
     expect(Number.isFinite(square.at!(2).im)).toBe(true);
     const kept = spectrumOf(numericOutput(inputOf('e^{-t^2}u(t)'), firstOrder(0)));

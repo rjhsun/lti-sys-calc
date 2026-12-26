@@ -105,6 +105,11 @@ test('U and H of t are steps, and a decimal comma is named', () => {
   for (const latex of ['0,5', '\\frac{1}{s+0,5}', '(s+0,5)']) expect(() => parse(latex)).toThrow('Use a point for decimals.');
 });
 
+test('an angle in degrees and a character without a meaning', () => {
+  expect(value('\\cos(60deg)')).toBeCloseTo(0.5, 12);
+  expect(() => parse('2\\operatorname{unreadable}t')).toThrow('A character here has no meaning.');
+});
+
 describe('commas', () => {
   test.each(['u(t),', ',u(t)', 'u(t,1)', '\\frac{1,}{s}'])('asks to take one out of %s', (latex) => {
     expect(() => parse(latex)).toThrow('Take out the comma.');

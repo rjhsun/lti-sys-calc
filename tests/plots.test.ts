@@ -153,6 +153,12 @@ describe('phase', () => {
     expect(both.every((value) => Math.abs(value) <= 180)).toBe(true);
   });
 
+  it('takes the full turns from a phase that is known', () => {
+    const line = (u: number) => -180 - u;
+    const { u, y } = unwrap(sample(wrapped(line), width, []), turn, 0, false, (at) => line(at) + 20);
+    u.forEach((at, i) => expect(y[i]).toBeCloseTo(line(at), 9));
+  });
+
   it('drops specks between blanks and keeps the rest', () => {
     const u = [0, 1, 2, 3, 3.5, 4, 5, 6];
     const y = [1, 1, NaN, 5, 5, NaN, 2, 2];
@@ -209,6 +215,12 @@ describe('ranges', () => {
     expect(decibelNeed([-300, 0])).toEqual({ top: 10, tall: 90 });
     expect(decibelNeed([-80, 60])).toEqual({ top: 70, tall: 90 });
     expect(decibelNeed(null)).toBeNull();
+  });
+
+  it('reaches a corner that lies further down', () => {
+    expect(decibelNeed([-300, 100], -4)).toEqual({ top: 110, tall: 130 });
+    expect(decibelNeed([-300, 0], -40)).toEqual({ top: 10, tall: 90 });
+    expect(decibelNeed([-300, 0], -400)!.tall).toBe(170);
   });
 
   it('spends no extra step on a peak at a multiple of 20 dB', () => {

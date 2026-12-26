@@ -201,6 +201,14 @@ test('pasting text and LaTeX works', async ({ page }) => {
     ['\\cos\\left(2t-14.5^\\circ\\right)', '\\cos\\left(2t-\\frac{14.5\\pi}{180}\\right)'],
     ['\\left[1-e^{-t}\\right]u(t)', '\\left(1-e^{-t}\\right)u\\left(t\\right)'],
     ["\\delta'\\left(t\\right)", '\\delta\\operatorname{prime}\\left(t\\right)'],
+    ['e⁻²ᵗu(t)', 'e^{-2t}u\\left(t\\right)'],
+    ['ω₀²/(s²+ω₀²)', '\\frac{\\omega_{0}^{2}}{s^{2}+\\omega_{0}^{2}}'],
+    ['cos(3t − 30°)', '\\cos\\left(3t-\\frac{30\\pi}{180}\\right)'],
+    ['cos(2\\pi t)', '\\cos\\left(2\\pi t\\right)'],
+    ['e^{-2t}cos(3t)u(t)', 'e^{-2t}\\cos\\left(3t\\right)u\\left(t\\right)'],
+    ['2sin(\\omega_0 t)', '2\\sin\\left(\\omega_{0}t\\right)'],
+    ['sqrt(2)/(s+\\sqrt{2})', '\\sqrt{2}/\\left(s+\\sqrt{2}\\right)'],
+    ['2∮t', '2\\operatorname{unreadable}t'],
     // Stays in sight as a word that the parser does not know.
     ['\\operatorname{\\kern}2', '\\operatorname{kern}2'],
   ]) expect.soft(await paste(page, 'System', text), text).toBe(latex);

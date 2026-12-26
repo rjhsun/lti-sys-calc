@@ -48,12 +48,44 @@ let solution: Solution;
 let shown: Solution;
 /** Values of sliders that are gone, for when their letter returns. */
 const remembered = new Map<string, number>();
+type Fit = Solution['fit'];
 /** Ranges set by zooming or panning. Null follows the fit. */
 let timeWindow: Interval | null = null;
 let omegaWindow: Interval | null = null;
 let linearLimit: number | null = null;
 let planeLimit: number | null = null;
-let fitWhenZoomed: Solution['fit'] | null = null;
+let fitWhenZoomed: Fit | null = null;
+/** The ranges from before a drag. They hold still until it ends, since moving scales hide what the drag does. */
+let heldFit: Fit | null = null;
+/** The scale of the maps when somebody last edited one. It stays, so that nothing jumps under the pointer. */
+let keptPlane: number | null = null;
+/** Set when a slider asked for that scale. Its maps fit again at the end. */
+let slid = false;
+let glide: { from: Fit; start: number } | null = null;
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+/** The ranges to show where nobody has zoomed. */
+function fitNow(): Fit {
+  let fit = heldFit ?? shown.fit;
+  if (glide) {
+    const part = Math.min(1, (performance.now() - glide.start) / 260);
+    if (part === 1) glide = null;
+    else {
+      const share = part * part * (3 - 2 * part);
+      const { from } = glide;
+      const to = fit;
+      const level = (a: number, b: number) => a + (b - a) * share;
+      const grown = (a: number, b: number) => a * (b / a) ** share;
+      fit = {
+        time: [level(from.time[0], to.time[0]), level(from.time[1], to.time[1])],
+        omega: [grown(from.omega[0], to.omega[0]), grown(from.omega[1], to.omega[1])],
+        linear: grown(from.linear, to.linear), plane: grown(from.plane, to.plane),
+      };
+      schedule();
+    }
+  }
+  return keptPlane === null ? fit : { ...fit, plane: keptPlane };
+}
+const keepPlane = () => { keptPlane ??= planeLimit ?? fitNow().plane; };
 let timeCursor: number | null = null;
 let probe = 1;
 let quantity: 'magnitude' | 'phase' = 'magnitude';
@@ -229,7 +261,10 @@ function replace(next: State | null) {
     return;
   }
   clearTimeout(recordLater);
-  endLive();
+  releaseRoot();
+  endLive(false);
+  keptPlane = null;
+  thawEntries();
   typedAt = -Infinity;
   unrecorded = false;
   refit = true;
@@ -333,6 +368,10 @@ const shownOmega = (fit: Solution['fit']): Interval => {
   const limit = linearLimit ?? fit.linear;
   return [limit / 1000, limit];
 };
+function fitPlane() {
+  planeLimit = keptPlane = null;
+  schedule();
+}
 const setPlaneLimit = (next: number) => { remember(); planeLimit = next; schedule(); };
 const setProbe = (omega: number | null) => {
   if (omega === null) return;
@@ -412,7 +451,7 @@ const showSignalTools = () => { for (const tools of signalTools) tools.show(sign
 const spectra = mountSpectra(signals.map((tone, i) => ({ host: planeLayers[tone].other, name: symbols[tone].transform + '(jω)', tone, corner: signalTools[i].corner })), {
   onProbe: setProbe,
   onLimit: setPlaneLimit,
-  onFit() { planeLimit = null; schedule(); },
+  onFit: fitPlane,
   onAngle(angle) {
     spectrumAngle = angle;
     showSignalTools();
@@ -438,14 +477,29 @@ showSignalTools();
 
 const planes = tones.map((tone) => mountPlane(planeLayers[tone].map, {
   name: symbols[tone].transform + '(s)', tone, onProbe: setProbe, onLimit: setPlaneLimit,
-  onFit() { planeLimit = null; schedule(); },
-  ...(tone === 'system' ? { onMove: moveTo, onAdd: addAt, onRemove: removeAt } : {}),
+  onFit: fitPlane,
+  ...(tone === 'system' ? { onMove: moveTo, onCancel: cancelMove, onAdd: addAt, onRemove: removeAt } : {}),
 }));
 
 // Editing the system on the map
 
 /** The system as it was when a drag began, so that rounding does not pile up from frame to frame. */
-let dragged: { system: Factored; index: number } | null = null;
+let dragged: { system: Factored; index: number; before: State } | null = null;
+function releaseRoot() {
+  dragged = null;
+  for (const plane of planes) plane.release();
+}
+/** Escape, or a root back in its place, changes nothing. The formula returns as it was typed. */
+function cancelMove() {
+  if (!dragged) return;
+  state = dragged.before;
+  dragged = null;
+  clearTimeout(writeLater);
+  showEntries();
+  zoomedText = entriesText();
+  showLive(true, true);
+  changed(true);
+}
 
 function nearestRoot(system: Factored, kind: 'pole' | 'zero', index: number): number {
   const view = shown.system.picture.plane;
@@ -462,17 +516,22 @@ function moveTo(kind: 'pole' | 'zero', index: number, to: Complex, done: boolean
     if (!system) return;
     const found = nearestRoot(system, kind, index);
     if (found < 0) return;
-    dragged = { system, index: found };
+    dragged = { system, index: found, before: structuredClone(state) };
+    freezeEntries();
   }
   const next = moveRoot(dragged.system, kind, dragged.index, to);
   if (done) dragged = null;
-  showLive(done);
+  showLive(done, true);
   writeSystem(next, done);
 }
 function addAt(kind: 'pole' | 'zero', at: Complex) {
   finishTyping();
   const system = systemFactored(systemEntry(), sliderValues());
-  if (system) writeSystem(addRoot(system, kind, at), true);
+  if (system) {
+    freezeEntries();
+    keepPlane();
+    writeSystem(addRoot(system, kind, at), true);
+  }
   setTool(null);
 }
 function removeAt(kind: 'pole' | 'zero', index: number) {
@@ -481,8 +540,28 @@ function removeAt(kind: 'pole' | 'zero', index: number) {
   const system = systemFactored(systemEntry(), sliderValues());
   if (!system) return;
   const found = nearestRoot(system, kind, index);
-  if (found >= 0) writeSystem(removeRoot(system, kind, found), true);
+  if (found < 0) return;
+  freezeEntries();
+  keepPlane();
+  writeSystem(removeRoot(system, kind, found), true);
 }
+/** An edit on the map can take a slider away. The entries keep their height until the pointer leaves, so that the map stays under it. */
+const entriesBox = document.querySelector<HTMLElement>('.entries')!;
+function freezeEntries() {
+  if (entriesBox.style.minHeight) return;
+  entriesBox.style.minHeight = entriesBox.getBoundingClientRect().height + 'px';
+  entriesBox.style.alignContent = 'start';
+}
+function thawEntries() {
+  if (entriesBox.style.minHeight) entriesBox.style.minHeight = entriesBox.style.alignContent = '';
+}
+for (const type of ['pointermove', 'pointerdown', 'focusin'] as const) {
+  window.addEventListener(type, ({ target }) => {
+    if (dragged || (target instanceof Node && cell('plane', 'system').box.contains(target))) return;
+    thawEntries();
+  }, { capture: true, passive: true });
+}
+window.addEventListener('resize', thawEntries);
 let wroteAt = -Infinity;
 let writeLater = 0;
 function writeSystem(system: Factored, done: boolean) {
@@ -514,25 +593,37 @@ function currentOutput(): Side['picture'] {
   const values = new Map(sliderNames(input, system).map((each) => [each, state.values[each] ?? remembered.get(each) ?? 1]));
   return solve({ input, system, values, inputAs: formOf(input) }).output.picture;
 }
-function endLive() {
+function endLive(gently = true) {
   clearTimeout(liveEnds);
   moving = false;
   past = null;
+  const from = heldFit && fitNow();
+  heldFit = null;
+  if (slid) keptPlane = null;
+  slid = false;
+  glide = from && gently && !calm.matches ? { from, start: performance.now() } : null;
+  if (from) settleProbe();
   delete byId('app').dataset.live;
   schedule();
 }
 window.addEventListener('pointerdown', ({ clientY }) => { touchedAt = clientY; }, { capture: true, passive: true });
-function showLive(done: boolean) {
+function showLive(done: boolean, onMap = false) {
   const { dataset } = byId('app');
   clearTimeout(liveEnds);
   if (done) {
     moving = false;
-    liveEnds = window.setTimeout(endLive, 900);
+    liveEnds = window.setTimeout(() => endLive(), 900);
     return;
   }
   // Repeated arrow keys count as one move. A new press of the mouse starts another.
   if (!past || (!moving && pressed)) past = currentOutput();
   moving = true;
+  if (!heldFit) {
+    slid = !onMap && keptPlane === null;
+    heldFit = fitNow();
+    glide = null;
+    keepPlane();
+  } else if (onMap) slid = false;
   if ('live' in dataset || !phone.matches || plots.classList.contains('has-enlarged')) return;
   const { top, bottom } = cell('time', 'output').box.getBoundingClientRect();
   if (top >= 0 && bottom <= innerHeight) return;
@@ -878,6 +969,8 @@ let zoomedText = entriesText();
 function checkZoom() {
   const typed = entriesText() !== zoomedText;
   zoomedText = entriesText();
+  if (typed) keptPlane = null;
+  keepInView(typed);
   if (!fitWhenZoomed) return;
   const { fit } = solution;
   const span = ([lo, hi]: Interval) => hi - lo;
@@ -890,6 +983,31 @@ function checkZoom() {
   if (linearLimit && ratio(fit.linear, fitWhenZoomed.linear) > 4) linearLimit = null;
   if (planeLimit && ratio(fit.plane, fitWhenZoomed.plane) > 4) planeLimit = null;
   if (!timeWindow && !omegaWindow && !linearLimit && !planeLimit) fitWhenZoomed = null;
+}
+
+/** Moves a held range on only when the picture has outgrown it, and then in one step. */
+function keepInView(typed: boolean) {
+  const { fit } = solution;
+  if (heldFit) {
+    const span = ([lo, hi]: Interval) => hi - lo;
+    const { time, omega, linear } = heldFit;
+    heldFit = typed ? fit : {
+      time: ratio(span(fit.time), span(time)) > 4 ? fit.time : time,
+      omega: ratio(fit.omega[0], omega[0]) > 10 || ratio(fit.omega[1], omega[1]) > 10 ? fit.omega : omega,
+      linear: ratio(fit.linear, linear) > 4 ? fit.linear : linear, plane: heldFit.plane,
+    };
+  }
+  if (keptPlane === null) return;
+  const { plane } = solution.system.picture;
+  while (keptPlane < fit.plane && !isMissing(plane) && !planes[1].shows(plane, keptPlane)) keptPlane = Math.min(fit.plane, 1.5 * keptPlane);
+  // On a map this large the roots would shrink to one spot.
+  if (keptPlane > 4 * fit.plane) keptPlane = fit.plane;
+}
+/** A new system can leave the probe far from anything of interest. */
+function settleProbe() {
+  const [slow, fast] = solution.fit.omega;
+  const margin = (fast / slow) ** 0.05;
+  if (Math.abs(probe) > fast / margin || (probe !== 0 && Math.abs(probe) < slow * margin)) probe = Math.sqrt(slow * fast);
 }
 
 function refresh() {
@@ -943,10 +1061,7 @@ function refresh() {
     held = false;
     if (!unfinished(input) && !unfinished(system)) {
       checkZoom();
-      // A new system can leave the probe far from anything of interest.
-      const [slow, fast] = solution.fit.omega;
-      const margin = (fast / slow) ** 0.05;
-      if (Math.abs(probe) > fast / margin || (probe !== 0 && Math.abs(probe) < slow * margin)) probe = Math.sqrt(slow * fast);
+      if (!heldFit) settleProbe();
       followTone();
     }
     typeset('input-label', name('input', solution.input.domain ?? (form === 'time' ? 'time' : 's')) + '=');
@@ -992,11 +1107,11 @@ function present(row: string, tone: Tone, view: object, reason = true): boolean 
 }
 
 function draw() {
-  const { fit } = shown;
+  const fit = fitNow();
   const time = timeWindow ?? fit.time;
   const omega = shownOmega(fit);
   const limit = planeLimit ?? fit.plane;
-  const moved = { time: timeWindow !== null, frequency: (scale === 'linear' ? linearLimit : omegaWindow) !== null, plane: planeLimit !== null };
+  const moved = { time: timeWindow !== null, frequency: (scale === 'linear' ? linearLimit : omegaWindow) !== null, plane: planeLimit !== null || (!heldFit && ratio(fit.plane, shown.fit.plane) > 1.02 && keptPlane !== null) };
   for (const [row, away] of Object.entries(moved)) plots.querySelector('[data-row="' + row + '"] [data-zoom="fit"]')!.toggleAttribute('data-moved', away);
   byId('fit-all').toggleAttribute('data-moved', Object.values(moved).includes(true));
   const parts = byId<HTMLInputElement>('show-parts').checked;
@@ -1095,7 +1210,7 @@ for (const row of plots.querySelectorAll<HTMLElement>('.row')) {
 }
 function zoom(kind: string, how: string) {
   const factor = how === 'in' ? 0.5 : 2;
-  const { fit } = shown;
+  const fit = fitNow();
   if (kind === 'time') {
     if (how === 'fit') timeWindow = null;
     else {
@@ -1115,7 +1230,7 @@ function zoom(kind: string, how: string) {
         setOmegaWindow([middle * Math.exp(-reach), middle * Math.exp(reach)]);
       }
     }
-  } else if (how === 'fit') planeLimit = null;
+  } else if (how === 'fit') fitPlane();
   else setPlaneLimit((planeLimit ?? fit.plane) * factor);
   schedule();
 }
@@ -1179,6 +1294,10 @@ picker.addEventListener('change', () => {
   picker.value = '';
   if (!chosen) return;
   clearTimeout(recordLater);
+  releaseRoot();
+  endLive(false);
+  keptPlane = null;
+  thawEntries();
   history.record(state);
   state = structuredClone({ ...starting, values: {}, ...chosen.state });
   timeWindow = omegaWindow = linearLimit = planeLimit = fitWhenZoomed = null;

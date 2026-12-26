@@ -99,13 +99,14 @@ interface DecibelNeed {
   top: number;
   tall: number;
 }
-export function decibelNeed(range: Interval | null): DecibelNeed | null {
+/** The curve shows down to 80 dB below its peak, or further when a corner of the response lies deeper. */
+export function decibelNeed(range: Interval | null, corner = Infinity): DecibelNeed | null {
   if (!range) return null;
   const [lo, peak] = range;
   // The top is always 10 dB above a multiple of 20, so grid lines still meet across plots.
   const top = 20 * Math.ceil((peak - 7) / 20) + 10;
-  const bottom = 20 * Math.floor(Math.max(lo, peak - 80) / 20 + 0.05);
-  return { top, tall: clamp(top - bottom, 70, 110) };
+  const bottom = 20 * Math.floor(Math.max(lo, Math.min(peak - 80, corner - 12)) / 20 + 0.05);
+  return { top, tall: clamp(top - bottom, 70, corner - 12 < peak - 80 ? 170 : 110) };
 }
 
 const plain = (value: number, unit: string) => {
@@ -151,6 +152,10 @@ interface Sketch {
   lines: readonly SpectralLine[];
   /** Pixels where the curve goes to infinity. */
   poles: number[];
+  /** Those too close together to draw one by one. */
+  packed: ReadonlySet<number>;
+  /** The phase with its full turns, where the view knows it. */
+  phase: Curve | null;
   /** The highest level in dB, or −∞. */
   peak: number;
   need: DecibelNeed | null;
@@ -215,8 +220,10 @@ function sketch({ view, window: [lo, hi], scale, quantity }: FrequencyState, { w
   const showsZero = scale === 'linear' || (!view.at && all.every(({ omega }) => omega === 0));
   const lines = all.filter(({ omega }) => visible(omega) && (omega !== 0 || showsZero));
   const singular = view.singular?.filter((omega) => omega >= from && omega <= hi).map(axis.toU).sort((a, b) => a - b);
-  // A pole often sits right under a line.
-  const stops = [...view.knots(from, hi).map(axis.toU), ...singular ?? lines.slice(0, 40).map(({ omega }) => axis.toU(omega))];
+  const packed = new Set(singular?.filter((u, i) => singular[i + 5] - u < 18 || u - singular[i - 5] < 18));
+  // A pole often sits right under a line. Where poles crowd together, every column would reach to infinity, so only the curve between them is drawn.
+  const stops = [...view.knots(from, hi).map(axis.toU), ...singular ?? lines.slice(0, 40).map(({ omega }) => axis.toU(omega))]
+    .filter((stop) => !packed.has(stop));
   // The phase may change sides at ω = 0.
   if (quantity === 'phase' && scale === 'linear' && !stops.includes(width / 2)) stops.push(width / 2);
   stops.sort((a, b) => a - b);
@@ -240,10 +247,13 @@ function sketch({ view, window: [lo, hi], scale, quantity }: FrequencyState, { w
     peak = Math.max(density?.[1] ?? -Infinity, ...levels);
     // Stems need some length above the bottom.
     const low = Math.min(density?.[0] ?? Infinity, ...levels.filter((level) => level > peak - 60).map((level) => level - 20));
+    const corner = !at ? Infinity : Math.min(...(view.corners ?? []).filter((omega) => omega >= lo && omega <= hi)
+      .flatMap((omega) => [omega / 1.5, omega * 1.5]).map((beside) => decibels(at(beside))));
     // Keep the top of the old curve in view, unless it is far above the new one.
-    need = decibelNeed(peak > -Infinity ? [low, Math.max(peak, Math.min(past?.peak ?? peak, peak + 20))] : null);
+    need = decibelNeed(peak > -Infinity ? [low, Math.max(peak, Math.min(past?.peak ?? peak, peak + 20))] : null, corner);
   }
-  return { axis, f, samples, stops, lines, poles, peak, need };
+  const { phase } = view;
+  return { axis, f, samples, stops, lines, poles, packed, phase: phase ? (u) => phase(axis.omegaAt(u)) : null, peak, need };
 }
 
 
@@ -277,17 +287,17 @@ function stemsOf(lines: readonly SpectralLine[], axis: Axis, shown: FrequencySta
 }
 
 /** The curve and lines from before a drag, on the scale of the new ones. */
-function pastMarkup({ axis, f, samples, lines }: Sketch, shown: FrequencyState, area: Area, [low, high]: Interval, toY: (y: number) => number, base: number, now: Samples | null): string {
+function pastMarkup({ axis, f, samples, lines, phase }: Sketch, shown: FrequencyState, area: Area, [low, high]: Interval, toY: (y: number) => number, base: number, now: Samples | null, counted: boolean): string {
   let curve = samples;
   if (curve && f) {
     const pixel = (high - low) / area.height;
     if (shown.quantity === 'phase') {
       const linear = shown.scale === 'linear';
       const anchor = linear ? area.width / 2 : 0;
-      curve = dropSlivers(unwrap(refine(curve, f, { pixel, within: [-Infinity, Infinity], turn: fullTurn }), fullTurn, anchor, linear), 3);
-      // Both curves count full turns from their own start, so bring them side by side.
+      curve = dropSlivers(unwrap(refine(curve, f, { pixel, within: [-Infinity, Infinity], turn: fullTurn }), fullTurn, anchor, linear, phase), 3);
+      // Unless both know their full turns, they count from their own start. Bring them side by side then.
       const start = ({ u, y }: Samples) => y.find((value, i) => u[i] >= anchor && !Number.isNaN(value)) ?? 0;
-      const turns = now ? fullTurn * Math.round((start(now) - start(curve)) / fullTurn) : 0;
+      const turns = now && !(counted && phase) ? fullTurn * Math.round((start(now) - start(curve)) / fullTurn) : 0;
       if (turns) curve = { ...curve, y: curve.y.map((value) => value + turns), cuts: curve.cuts.map((cut) => ({ ...cut, exact: cut.exact + turns })) };
     } else curve = refine(curve, f, { pixel, within: [low - 0.3 * (high - low), high + 0.3 * (high - low)] });
   }
@@ -492,7 +502,7 @@ export function mountFrequencyPlot(host: HTMLElement, { name, tone, onCursor, on
     return true;
   }
 
-  function paintCurves(shown: FrequencyState, area: Area, { axis, f, samples, stops, lines, poles, need }: Sketch, tall: number) {
+  function paintCurves(shown: FrequencyState, area: Area, { axis, f, samples, stops, lines, poles, packed, phase, need }: Sketch, tall: number) {
     const { scale, quantity, view } = shown;
     const linear = scale === 'linear';
     const stems = stemsOf(lines, axis, shown);
@@ -502,7 +512,7 @@ export function mountFrequencyPlot(host: HTMLElement, { name, tone, onCursor, on
     if (quantity === 'phase') {
       if (curve && f) {
         // A first guess at the scale is enough to find the bends.
-        curve = unwrap(refine(curve, f, { pixel: fullTurn / area.height, within: [-Infinity, Infinity], turn: fullTurn }), fullTurn, anchor, linear);
+        curve = unwrap(refine(curve, f, { pixel: fullTurn / area.height, within: [-Infinity, Infinity], turn: fullTurn }), fullTurn, anchor, linear, phase);
         curve = dropSlivers(curve, 3);
       }
       const angles = stems.map(({ value }) => value);
@@ -532,7 +542,7 @@ export function mountFrequencyPlot(host: HTMLElement, { name, tone, onCursor, on
     const toY = (y: number) => (high - y) / (high - low) * area.height;
     const drawing = curve && draw(curve, toY, area.width, area.height);
     const base = quantity === 'magnitude' && !linear ? area.height : toY(0);
-    frame.put('data', (past ? pastMarkup(past, shown, area, range, toY, base, curve) : '') + (drawing ? drawingMarkup(drawing, 'plot-main') : '') + stemMarkup(stems, base, area, toY));
+    frame.put('data', (past ? pastMarkup(past, shown, area, range, toY, base, curve, phase !== null) : '') + (drawing ? drawingMarkup(drawing, 'plot-main') : '') + stemMarkup(stems, base, area, toY));
 
     let notes = '';
     if (drawing && curve && quantity === 'phase') notes += turningNote(curve, drawing, area);
@@ -567,7 +577,7 @@ export function mountFrequencyPlot(host: HTMLElement, { name, tone, onCursor, on
     frame.put('grid', axes.grid);
     frame.put('labels', axes.labels + notes);
     frame.describe(quantity === 'phase' ? 'Phase in degrees.' : linear ? 'Magnitude.' : 'Magnitude in dB.');
-    scene = { axis, toY, stems, samples: curve, drawing, stops, marks: poleMarks(poles) };
+    scene = { axis, toY, stems, samples: curve, drawing, stops, marks: poleMarks(poles.filter((u) => !packed.has(u))) };
   }
 
   /** The line right at ω. A log scale shows a negative ω at its mirror image. */

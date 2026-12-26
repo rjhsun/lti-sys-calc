@@ -133,13 +133,38 @@ function wordItem(word: string): Item {
 /** Characters that a phone, another keyboard layout or a copied text can bring. */
 const lookalikes: Record<string, string> = {
   '−': '-', '–': '-', '—': '-', '·': '*', '×': '*', '⋅': '*', '∗': '*', '÷': '/', '∕': '/', '⁄': '/', '±': '\\pm ', '∣': '|', '√': '\\sqrt ',
-  '⁰': '^0', '¹': '^1', '²': '^2', '³': '^3', '∞': '\\infty ', 'µ': '\\mu ', 'μ': '\\mu ', 'Ω': '\\Omega ', 'ϵ': '\\epsilon ', 'ϕ': '\\phi ',
+  '∞': '\\infty ', 'µ': '\\mu ', 'μ': '\\mu ', 'Ω': '\\Omega ', 'ϵ': '\\epsilon ', 'ϕ': '\\phi ',
   'α': '\\alpha ', 'β': '\\beta ', 'γ': '\\gamma ', 'δ': '\\delta ', 'ε': '\\varepsilon ', 'ζ': '\\zeta ', 'η': '\\eta ', 'θ': '\\theta ',
   'κ': '\\kappa ', 'λ': '\\lambda ', 'ν': '\\nu ', 'ξ': '\\xi ', 'π': '\\pi ', 'ρ': '\\rho ', 'σ': '\\sigma ', 'τ': '\\tau ', 'φ': '\\varphi ',
   'χ': '\\chi ', 'ψ': '\\psi ', 'ω': '\\omega ', 'Γ': '\\Gamma ', 'Δ': '\\Delta ', 'Θ': '\\Theta ', 'Λ': '\\Lambda ', 'Σ': '\\Sigma ',
-  'Φ': '\\Phi ', 'Ψ': '\\Psi ', '\u2126': '\\Omega ',
+  'Φ': '\\Phi ', 'Ψ': '\\Psi ', '\u2126': '\\Omega ', 'ⅇ': 'e', 'ⅈ': 'i', 'ⅉ': 'j', '°': '^\\circ ', '′': '\'', '’': '\'',
 };
-const plain = (text: string) => Array.from(text, (letter) => lookalikes[letter] ?? letter).join('');
+/** Small raised and lowered characters, each with the plain one it stands for. */
+const [raised, lowered] = [
+  ['⁰0', '¹1', '²2', '³3', '⁴4', '⁵5', '⁶6', '⁷7', '⁸8', '⁹9', '⁺+', '⁻-', '⁽(', '⁾)', '·*', '⋅*', 'ᵃa', 'ᵇb', 'ᶜc', 'ᵈd', 'ᵉe', 'ᶠf', 'ᵍg', 'ʰh', 'ⁱi', 'ʲj', 'ᵏk', 'ˡl',
+    'ᵐm', 'ⁿn', 'ᵒo', 'ᵖp', 'ʳr', 'ˢs', 'ᵗt', 'ᵘu', 'ᵛv', 'ʷw', 'ˣx', 'ʸy', 'ᶻz'],
+  ['₀0', '₁1', '₂2', '₃3', '₄4', '₅5', '₆6', '₇7', '₈8', '₉9', 'ₐa', 'ₑe', 'ₕh', 'ᵢi', 'ⱼj', 'ₖk', 'ₗl', 'ₘm', 'ₙn', 'ₒo', 'ₚp', 'ᵣr', 'ₛs', 'ₜt', 'ᵤu', 'ᵥv', 'ₓx'],
+].map((pairs) => new Map(pairs.map((pair) => [pair[0], pair.slice(1)])));
+const runOf = (known: ReadonlyMap<string, string>, starts = '') => {
+  const all = [...known.keys()].join('');
+  // A raised dot looks like any other, so it cannot start an exponent.
+  return new RegExp('[' + all.replace(/[·⋅]/g, '') + '][' + all + ']*' + starts, 'g');
+};
+const [raisedRun, loweredRun] = [runOf(raised, '(?<![·⋅])'), runOf(lowered)];
+/** Letters of the mathematical alphabets, which some programs use for italics. */
+const styledLetters = /[\u{1D400}-\u{1D7FF}\uFF01-\uFF5E]/gu;
+const plain = (text: string) => {
+  const spell = (run: string, known: ReadonlyMap<string, string>) => Array.from(run, (letter) => known.get(letter)).join('');
+  const group = (run: string) => run.length > 1 ? '{' + run + '}' : run;
+  const flat = text.replace(styledLetters, (letter) => letter.normalize('NFKC'))
+    .replace(raisedRun, (run) => '^' + group(spell(run, raised))).replace(loweredRun, (run) => '_' + group(spell(run, lowered)));
+  return Array.from(flat, (letter) => lookalikes[letter] ?? letter).join('').replace(/ +(?=_)/g, '');
+};
+/** Marks without a shape and the ones around a quotation. They can go without a word. */
+const harmless = /[\u00AD\u200B-\u200F\u2060-\u2064\uFE00-\uFE0F\uFEFF“”„«»]/;
+/** Stands in for a character that has no meaning here. Without it, the rest would pass for the whole formula. */
+const unreadable = (token: string): Item | null =>
+  /^[^\u0000-\u007F]$/u.test(token) && !harmless.test(token) ? { kind: 'function', name: 'unreadable' } : null;
 
 // Writing LaTeX
 
@@ -204,13 +229,24 @@ const equivalents: Record<string, string> = {
   '\\mleft': '\\left', '\\mright': '\\right', '\\dfrac': '\\frac', '\\tfrac': '\\frac', '\\cfrac': '\\frac', '\\le': '<', '\\ge': '>',
 };
 
+/** Turns 45° into 45π/180, because angles here are in radians. */
+function degrees(row: Row) {
+  let from = row.length;
+  while (from > 0 && isDigit(row[from - 1])) from -= 1;
+  const digits = row.splice(from);
+  if (digits.length) row.push({ kind: 'fraction', top: [...digits, symbol('\\pi')], bottom: symbols('180') });
+}
+
 /** Reads LaTeX and keeps only what an entry can hold. Nothing else ever reaches MathLive. */
 class LatexReader {
   private at = 0;
   private bars = 0;
   private readonly tokens: string[];
-  constructor(latex: string) {
-    this.tokens = (plain(latex).match(/\\[a-zA-Z]+\*?|\\.|[^\s]/g) ?? [])
+  private readonly loose: boolean;
+  /** Text from elsewhere can name functions without a backslash. In a formula from here the same letters are sliders. */
+  constructor(latex: string, loose = false) {
+    this.loose = loose;
+    this.tokens = (plain(latex).match(/\\[a-zA-Z]+\*?|\\.|[^\s]/gu) ?? [])
       .map((token) => token.replace(/^(\\[a-zA-Z]+)\*$/, '$1')).filter((token) => !spacing.test(token))
       .map((token) => equivalents[token] ?? token);
   }
@@ -276,14 +312,28 @@ class LatexReader {
     row.push(open ? { kind: 'fence', mark, open, body } : { kind: 'fence', mark, body });
   }
 
+  /** Reads cos, sqrt(2) and the like when they stand there letter by letter. */
+  private word(row: Row): boolean {
+    let letters = '';
+    for (let ahead = 0; ahead < longestWord && /^[a-zA-Z]$/.test(this.tokens[this.at + ahead] ?? ''); ahead += 1) letters += this.tokens[this.at + ahead];
+    const name = leadingWord(letters);
+    if (!name || name === 'mu' || name === 'nu') return false;
+    this.at += name.length;
+    const item = wordItem(name);
+    if (item.kind !== 'root' && item.kind !== 'fence') row.push(item);
+    else row.push({ ...item, body: unwrap(this.group()), ...(item.kind === 'fence' ? { open: false } : {}), paren: undefined } as Item);
+    return true;
+  }
+
   private item(row: Row) {
+    if (this.loose && this.word(row)) return;
     const token = this.tokens[this.at++];
     if (/^[a-zA-Z\d.+\-,=/]$/.test(token)) row.push(symbol(token));
     else if (token === '*' || token === '\\cdot') row.push(symbol('\\cdot'));
     else if (token === '\\times') row.push(symbol(isDigit(row.at(-1)) && this.tokens.slice(this.at, this.at + 3).join('') === '10^' ? token : '\\cdot'));
     else if (token === '^' || token === '_') {
       const content = this.group();
-      if (token === '^' && isSymbol(content[0], '\\circ')) this.degrees(row);
+      if (token === '^' && isSymbol(content[0], '\\circ')) degrees(row);
       else if (!attach(row, row.length, token === '^' ? 'sup' : 'sub', content)) row.push(...content);
     } else if (token === '{') {
       this.at -= 1;
@@ -336,14 +386,10 @@ class LatexReader {
     } else if (token === '<' || token === '>') row.push({ kind: 'function', name: token === '<' ? 'less' : 'greater' });
     // Without a word for it, δ′ would pass for δ.
     else if (token === '\'') row.push({ kind: 'function', name: 'prime' });
-  }
-
-  /** Turns 45° into 45π/180, because angles here are in radians. */
-  private degrees(row: Row) {
-    let from = row.length;
-    while (from > 0 && isDigit(row[from - 1])) from -= 1;
-    const digits = row.splice(from);
-    if (digits.length) row.push({ kind: 'fraction', top: [...digits, symbol('\\pi')], bottom: symbols('180') });
+    else {
+      const stranger = unreadable(token);
+      if (stranger) row.push(stranger);
+    }
   }
 
   private root(row: Row) {
@@ -364,7 +410,7 @@ class TextReader {
   private readonly tokens: string[];
   private readonly list: boolean;
   constructor(text: string, list: boolean) {
-    this.tokens = plain(text).replace(/\*\*/g, '^').match(/\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|\\?[a-zA-Z]+|\s+|[^\s]/g) ?? [];
+    this.tokens = plain(text).replace(/\*\*/g, '^').match(/\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|\\?[a-zA-Z]+|\s+|[^\s]/gu) ?? [];
     this.list = list;
   }
 
@@ -409,8 +455,16 @@ class TextReader {
     } else if (token === '|') row.push({ kind: 'fence', mark: '|', body: this.row('|') });
     else if (/^\\?[a-zA-Z]/.test(token)) this.word(row, token);
     else if (token === '<' || token === '>') row.push({ kind: 'function', name: token === '<' ? 'less' : 'greater' });
+    else if (token === '\'') row.push({ kind: 'function', name: 'prime' });
+    else {
+      const stranger = unreadable(token);
+      if (stranger) row.push(stranger);
+    }
     this.skipBeforePower();
-    if (this.peek() === '^') {
+    if (this.peek() === '^' && this.peek(1) === '\\circ') {
+      this.at += 2;
+      degrees(row);
+    } else if (this.peek() === '^') {
       this.at += 1;
       const content = this.exponent(isSymbol(row.at(-1), 'e'), close);
       if (!attach(row, row.length, 'sup', content)) row.push(...content);
@@ -421,12 +475,14 @@ class TextReader {
     if (/^\s/.test(this.peek() ?? '') && this.peek(1) === '^') this.at += 1;
   }
 
-
   /** Takes one name off the front of a run of letters and leaves the rest for the next turn. */
   private word(row: Row, token: string) {
     if (token.startsWith('\\')) {
       if (token === '\\sqrt') row.push(this.argument('sqrt'));
-      else row.push(symbol(token));
+      else {
+        row.push(symbol(token));
+        this.subscript(row);
+      }
       return;
     }
     const leading = isDigit(row.at(-1)) && token.startsWith('Meg') ? 'Meg' : leadingWord(token);
@@ -453,9 +509,12 @@ class TextReader {
     const next = this.peek() ?? '';
     if (next === '_') {
       this.at += 1;
+      const braced = this.peek() === '{';
+      if (braced) this.at += 1;
       const name = this.peek() ?? '';
       if (!/^[a-zA-Z\d]/.test(name)) return;
       this.at += 1;
+      if (braced && this.peek() === '}') this.at += 1;
       attach(row, row.length, 'sub', symbols(name));
     } else if (/^\d+$/.test(next)) {
       this.at += 1;
@@ -486,7 +545,7 @@ const leadingWord = (letters: string): string | null => {
 };
 
 const readAny = (text: string, list: boolean): Row =>
-  /\\[a-zA-Z{}|]|[{}]/.test(text) ? new LatexReader(text).row() : new TextReader(text, list).row();
+  /\\[a-zA-Z{}|]|[{}]/.test(text) ? new LatexReader(text, true).row() : new TextReader(text, list).row();
 
 /** More than this does not fit into a link either. */
 const longestPaste = 2000;
@@ -1199,6 +1258,8 @@ export function mountField(host: HTMLElement, options: FieldOptions): Field {
   }
 
   function typeText(text: string) {
+    // The parser reads 30deg as an angle.
+    if (text === '°') text = 'deg';
     for (const key of plain(text).match(/\\[a-zA-Z]+ ?|[^]/g) ?? []) {
       if (key.startsWith('\\') && key.length > 1) {
         // μ after a digit is the prefix, as if typed with u.

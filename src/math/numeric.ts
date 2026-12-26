@@ -179,7 +179,8 @@ function spectrumOf(signal: Signal): { view: SpectrumView; exact: boolean } {
   const empty = !signal.pieces.length && !signal.impulses.length;
   const lines = linesOf(signal);
   const exact = !signal.pieces.length || known !== null;
-  const poles = known ? [] : transformPoles(signal, Infinity, 50).map((pole) => pole.at);
+  // As many as the knots below. A pole that is missing here would pass for a finite peak and set the scale.
+  const poles = known ? [] : transformPoles(signal, Infinity).map((pole) => pole.at);
   const { at, singular } = withPoles(density ? (omega) => add(density(omega), echo(omega)) : remembered((omega) => transform(signal, { re: 0, im: omega })), poles, size);
   const view: SpectrumView = {
     at: empty ? null : at,

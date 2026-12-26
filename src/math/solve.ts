@@ -392,6 +392,34 @@ function searchNulls({ at }: Analysis, limit: number, span: number): number[] {
   }
   return found;
 }
+/** The angle of one real fraction, counted from ω = 0. The angle alone cannot tell −225° from 135°. */
+function phaseOf({ exact: { pieces } }: Analysis): ((omega: number) => number) | null {
+  if (pieces.length !== 1) return null;
+  const [{ gain, delay, zeros, poles: list }] = pieces;
+  const poles = list.map(({ at }) => at);
+  const count = (roots: readonly Complex[], z: Complex) => roots.filter((other) => same(other, z)).length;
+  const mirrored = [zeros, poles].every((roots) => roots.every((z) => !z.im || count(roots, z) === count(roots, { re: z.re, im: -z.im })));
+  if (!mirrored || Math.abs(gain.im) > 1e-9 * Math.abs(gain.re) || !gain.re) return null;
+  const away = (z: Complex) => magnitude(z) > 0;
+  const order = poles.length - zeros.length - poles.filter(away).length + zeros.filter(away).length;
+  const flips = [...zeros, ...poles].filter(({ re, im }) => !im && re > 0).length + Number(gain.re < 0);
+  let base = -90 * order;
+  if (flips % 2) {
+    // A sign is half a turn either way. Take the way that stays closer to zero.
+    if (!order) return null;
+    base += order > 0 ? 180 : -180;
+  }
+  const turned = (z: Complex, omega: number) => {
+    const damped = damping(z);
+    if (!damped) return z.im > 0 && omega > z.im ? 180 : 0;
+    const size = Math.abs(z.re);
+    return -Math.sign(damped) * (Math.atan((omega - z.im) / size) + Math.atan(z.im / size)) * 180 / Math.PI;
+  };
+  const total = (roots: readonly Complex[], omega: number) => roots.filter(away).reduce((rest, z) => rest + turned(z, omega), 0);
+  const ahead = (omega: number) => base + total(zeros, omega) - total(poles, omega) - omega * delay * 180 / Math.PI;
+  return (omega) => omega < 0 ? -ahead(-omega) : ahead(omega);
+}
+
 function spectrumView(signal: Analysis, withLines: boolean): SpectrumView {
   const { exact, poles, zeros } = signal;
   const line = (modes: readonly Mode[], origin: number) => modes.filter(({ n, a }) => !n && !damping(a))
@@ -400,7 +428,11 @@ function spectrumView(signal: Analysis, withLines: boolean): SpectrumView {
   // A line holds the mean of what the far past and the far future contain.
   const lines = withLines ? mergeLines([...first, ...last].map(({ omega, weight }) => ({ omega, weight: scale(weight, 0.5) }))) : [];
   const sharp = [...poles.map(({ at }) => at), ...zeros].filter((z) => Math.abs(z.re) <= 0.1 * magnitude(z)).map((z) => z.im);
+  const phase = phaseOf(signal);
   return {
+    ...(phase ? { phase } : {}),
+    // A response is read by its corners. The spectra of signals follow on the same scale.
+    ...(withLines ? {} : { corners: [...poles.map(({ at }) => at), ...zeros].map(magnitude).filter((size) => size > 0) }),
     at: exact.pieces.length ? (omega) => signal.at({ re: 0, im: omega }) : null,
     lines: (limit) => lines.filter(({ omega }) => Math.abs(omega) <= limit),
     knots(lo, hi) {
@@ -1070,11 +1102,12 @@ function partnerOf(list: readonly Complex[], index: number): number {
   return list.findIndex((z, i) => i !== index && same(z, { re, im: -im }));
 }
 
-/** Moves one root and takes its conjugate along. A real root stays real. */
+/** Moves one root and takes its conjugate along. A real root stays real, unless a second one at the same place can leave the axis with it. */
 export function moveRoot(system: Factored, kind: 'pole' | 'zero', index: number, to: Complex): Factored {
   const list = rootsOf(system, kind);
   if (!list[index]) return system;
-  const partner = partnerOf(list, index);
+  const twin = to.im && !list[index].im ? list.findIndex((z, i) => i !== index && same(z, list[index])) : -1;
+  const partner = twin < 0 ? partnerOf(list, index) : twin;
   const target = partner < 0 ? real(to.re) : { ...to };
   const next = list.map((z, i) => i === index ? target : i === partner ? { re: to.re, im: -to.im || 0 } : z);
   return withRoots(system, kind, list.filter((_, i) => i === index || i === partner), next);

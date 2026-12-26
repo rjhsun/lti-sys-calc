@@ -506,6 +506,24 @@ describe('zeros, poles on the axis and noncausal systems', () => {
     expect(window.zerosWithin!(7)).toEqual([]);
     expect(window.zerosWithin!(13)).toHaveLength(2);
   });
+  test('the phase counts its full turns from ω = 0', () => {
+    const phase = (system: string) => spectrum(run('u(t)', system).system).phase;
+    expect(phase('\\frac{100}{s^2(s+10)}')!(10)).toBeCloseTo(-225, 9);
+    expect(phase('\\frac{1}{(s+1)^5}')!(1e6)).toBeCloseTo(-450, 2);
+    expect(phase('\\frac{-1}{s}')!(1)).toBeCloseTo(90, 9);
+    expect(phase('\\frac{1-s}{1+s}')!(1)).toBeCloseTo(-90, 9);
+    expect(phase('\\frac{1}{s^2+4}')!(3)).toBeCloseTo(-180, 9);
+    // Either sign fits a negative constant.
+    expect(phase('\\frac{-1}{s+1}')).toBeUndefined();
+    for (const system of ['\\frac{s-3}{s^2(s^2+s+9)}', '\\frac{-2s(s+4)}{(s+1)^4}', '\\frac{e^{-2s}}{s(s+1)}', '\\frac{s^2+4}{s^2+0.1s+9}']) {
+      const { at, phase: known } = spectrum(run('u(t)', system).system);
+      for (const omega of [-7, -0.3, 0.01, 1, 2.5, 40]) {
+        const { re, im } = at!(omega);
+        expect(Math.sin(known!(omega) * Math.PI / 180 - Math.atan2(im, re)), system + ' at ' + omega).toBeCloseTo(0, 9);
+        expect(Math.cos(known!(omega) * Math.PI / 180 - Math.atan2(im, re)), system + ' at ' + omega).toBeCloseTo(1, 9);
+      }
+    }
+  });
   test('singular frequencies', () => {
     const { input, output, system } = run('\\sin(5t)u(t)', '\\frac{1}{s(s+1)}');
     expect([...spectrum(input).singular!].sort()).toEqual([-5, 5]);

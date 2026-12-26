@@ -241,6 +241,7 @@ class Parser {
     if (/^[a-zA-Z]$/.test(token) || greek.has(token)) return { kind: 'name', name: token + this.subscript() };
     if (token === '=') throw new EntryError('Leave out the equals sign. The name on the left covers it.');
     if (token === '\\infty') throw new EntryError('Infinity is not a value to calculate with.');
+    if (token === 'unreadable') throw new EntryError('A character here has no meaning. Replace “unreadable”.');
     if (/^[a-zA-Z]{2,}$/.test(token)) throw new EntryError('“' + token + '” is not a known function.');
     throw new EntryError('“' + token.replace('\\', '') + '” does not work here.');
   }
@@ -265,13 +266,26 @@ class Parser {
 
   private numeral(): Node {
     const value = this.scaled();
+    if (this.degrees()) return { kind: 'quotient', top: { kind: 'product', parts: [value, number(Math.PI)] }, bottom: number(180) };
     this.refuseUnits();
     return value;
   }
 
-  private refuseUnits(afterPrefix = false) {
+  private letters(): string {
     let letters = '';
     for (let ahead = 0; /^[a-zA-Z]+$/.test(this.peek(ahead) ?? ''); ahead += 1) letters += this.peek(ahead);
+    return letters;
+  }
+  /** Reads 30deg as an angle. All others are in radians. */
+  private degrees(): boolean {
+    const letters = this.letters();
+    if (!/^deg(rees?)?$/.test(letters)) return false;
+    for (let left = letters.length; left > 0; left -= this.take()!.length);
+    return true;
+  }
+
+  private refuseUnits(afterPrefix = false) {
+    const letters = this.letters();
     if (unit.test(letters) || (afterPrefix && scaledUnit.test(letters))) throw new EntryError('Leave out units.');
   }
 
@@ -292,6 +306,7 @@ class Parser {
     }
     const power = this.powerOfTen();
     if (power) return number(Number(digits + 'e' + power));
+    if (/^deg/.test(this.letters())) return number(Number(digits));
     this.refuseUnits();
     const next = this.peek();
     // 2u(t) is a step and 2k_1 is a slider, so neither letter is a prefix.

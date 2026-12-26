@@ -410,6 +410,161 @@ test('dragging a pole keeps the page still and can be undone', async ({ page }) 
   await expect(page.getByRole('textbox', { name: 'Value of a' })).toHaveValue('3');
 });
 
+const centerOf = async (page: Page, name: RegExp) => {
+  const box = (await planeCell(page, 'system').getByRole('button', { name }).first().boundingBox())!;
+  return [box.x + box.width / 2, box.y + box.height / 2] as const;
+};
+const hashOf = (page: Page) => page.evaluate(() => new URLSearchParams(location.hash.slice(1)).get('h'));
+
+test('Escape and a pole that comes back leave the typed formula alone', async ({ page }) => {
+  await open(page);
+  await planeCell(page, 'system').scrollIntoViewIfNeeded();
+  for (const end of ['Escape', 'return']) {
+    const [x, y] = await centerOf(page, /pole/i);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 25, y, { steps: 5 });
+    if (end === 'Escape') await page.keyboard.press('Escape');
+    else await page.mouse.move(x, y, { steps: 5 });
+    await page.mouse.up();
+    await expect(page.getByRole('textbox', { name: 'Value of a' }), end).toHaveValue('1');
+    await expect(page.locator('#system-field math-field'), end).toHaveJSProperty('value', '\\frac{4}{s^{2}+as+4}');
+    await expect(page.locator('#undo'), end).toBeDisabled();
+  }
+});
+
+test('an example replaces a system whose pole and zero were dragged together', async ({ page }) => {
+  await open(page, link({ system: '\\frac{s+1}{(s+2)(s+4)}' }));
+  await planeCell(page, 'system').scrollIntoViewIfNeeded();
+  const zero = await centerOf(page, /^zero/i);
+  const pole = await centerOf(page, /^pole at −2/i);
+  await page.mouse.move(...zero);
+  await page.mouse.down();
+  await page.mouse.move(...pole, { steps: 8 });
+  await page.mouse.up();
+  await expect(planeCell(page, 'system').getByRole('button', { name: /^zero/i })).toHaveCount(0);
+  await page.locator('#examples').selectOption({ label: 'Step into a ringing system' });
+  await expect(page.locator('.slider')).toHaveCount(1);
+  await expect(page.locator('#system-notices')).toContainText('−0.5 ± 1.94j');
+  const [x, y] = await centerOf(page, /pole/i);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 20, y, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => hashOf(page)).not.toContain('s+4)');
+  expect(await hashOf(page)).toContain('s^2');
+});
+
+test('a double pole leaves the real axis as a pair', async ({ page }) => {
+  await open(page, link({ system: '\\frac{4}{(s+2)^2}' }));
+  await planeCell(page, 'system').scrollIntoViewIfNeeded();
+  const [x, y] = await centerOf(page, /pole/i);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 30, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.locator('#system-notices')).toContainText('±');
+});
+
+/** The numbers on the axes of one plot, by what follows them. */
+const axisText = (page: Page, row: string, tone: string) => page.locator('[data-row="' + row + '"] .cell[data-tone="' + tone + '"] svg text')
+  .evaluateAll((all) => all.map((each) => each.textContent ?? '').filter((each) => /^−?[\d.]+( [kµmn]| dB)?$/.test(each)));
+
+test('ranges hold still while a slider moves and fit again afterward', async ({ page }) => {
+  await open(page, link({ system: '\\frac{a}{s+a}', values: { a: 1 } }));
+  // The input stays the same, so its numbers change only with the ranges.
+  const all = () => Promise.all(['time', 'plane'].map((row) => axisText(page, row, 'input')));
+  const slider = (await page.getByRole('slider', { name: 'a', exact: true }).boundingBox())!;
+  const x = (share: number) => slider.x + share * slider.width;
+  const y = slider.y + slider.height / 2;
+  const before = await all();
+  await page.mouse.move(x(0.12), y);
+  await page.mouse.down();
+  for (const share of [0.15, 0.2, 0.25, 0.3]) {
+    await page.mouse.move(x(share), y, { steps: 2 });
+    await page.waitForTimeout(60);
+    expect(await all(), 'at ' + share).toEqual(before);
+  }
+  await expect(page.getByRole('textbox', { name: 'Value of a' })).not.toHaveValue('1');
+  await page.mouse.up();
+  await expect.poll(all).not.toEqual(before);
+});
+
+test('edits on the map move neither the rows nor the scale', async ({ page }) => {
+  await open(page);
+  const map = planeCell(page, 'system');
+  await map.scrollIntoViewIfNeeded();
+  const place = async () => (await map.locator('.cell-plot').boundingBox())!;
+  const top = () => map.evaluate((element) => element.getBoundingClientRect().y + scrollY);
+  const before = await place();
+  const start = await top();
+  const numbers = await axisText(page, 'plane', 'input');
+  const [x, y] = await centerOf(page, /pole/i);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 40, y, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('.slider')).toHaveCount(0);
+  await page.waitForTimeout(1400);
+  expect(await top()).toBeCloseTo(start, 1);
+  expect(await axisText(page, 'plane', 'input')).toEqual(numbers);
+  await map.getByRole('button', { name: 'Add pole' }).click();
+  // The page can still be scrolling to the map. This click waits for that.
+  await map.locator('.plane-marks').first().click({ position: { x: 0.2 * before.width, y: before.height / 2 } });
+  await expect(map.locator('.plane-root')).toHaveCount(3);
+  await page.waitForTimeout(400);
+  expect(await axisText(page, 'plane', 'input')).toEqual(numbers);
+  // Undo brings the slider and its room back.
+  await page.locator('#undo').click();
+  await page.locator('#undo').click();
+  await expect(page.locator('.slider')).toHaveCount(1);
+  expect(await top()).toBeCloseTo(start, 0);
+});
+
+test('phase starts from the integrators, and a square wave keeps a readable scale', async ({ page }) => {
+  await open(page, link({ system: '\\frac{100}{s^2(s+10)}' }));
+  await page.locator('[data-quantity="phase"]').click();
+  const cell = (tone: string) => page.locator('[data-row="frequency"] .cell[data-tone="' + tone + '"]');
+  await expect(cell('system')).toContainText('−225°');
+  await page.locator('[data-quantity="magnitude"]').click();
+  await open(page, link({ input: '\\operatorname{square}(2\\pi1000t)u(t)', system: '\\frac{1}{1+(4.7k)(10n)s}' }));
+  const highest = async () => parseFloat((await axisText(page, 'frequency', 'input')).find((each) => each.endsWith(' dB'))?.replace('−', '-') ?? 'NaN');
+  await expect.poll(highest).toBeLessThan(40);
+});
+
+test('a swipe that begins on a slider scrolls and keeps its value', async ({ browser, browserName, baseURL }) => {
+  test.skip(browserName !== 'chromium', 'Only Chromium lets a test swipe.');
+  const context = await browser.newContext({ baseURL, viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await open(page, link({ system: '\\frac{a}{s+a}', values: { a: 2 } }));
+  const box = (await page.getByRole('slider', { name: 'a', exact: true }).boundingBox())!;
+  const client = await context.newCDPSession(page);
+  const [x, y] = [box.x + 0.7 * box.width, box.y + box.height / 2];
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  for (let i = 1; i <= 12; i += 1) await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - 25 * i }] });
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(50);
+  await page.waitForTimeout(300);
+  await expect(page.getByRole('textbox', { name: 'Value of a' })).toHaveValue('2');
+  await context.close();
+});
+
+test('entries keep apart in the poles and zeros form, and the map tools cover no pole', async ({ page }) => {
+  for (const width of [320, 390, 768, 1024, 1100]) {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page);
+    const system = planeCell(page, 'system');
+    const tools = (await system.locator('.add-tools').boundingBox())!;
+    const plot = (await system.locator('.plane-marks').first().boundingBox())!;
+    expect.soft(tools.y >= plot.y + plot.height - 1 || tools.y + tools.height <= plot.y + 4, 'tools at ' + width).toBe(true);
+    await page.locator('#mode-roots').click();
+    await expect(page.locator('#poles-field')).toBeVisible();
+    const [input, entry] = await Promise.all(['input', 'system'].map(async (tone) => (await page.locator('.entry[data-tone="' + tone + '"]').boundingBox())!));
+    expect.soft(input.x + input.width <= entry.x || input.y + input.height <= entry.y, 'entries at ' + width).toBe(true);
+    expect.soft(await overflow(page), 'sideways at ' + width).toBeLessThanOrEqual(0);
+  }
+});
+
 for (const [width, height] of [[1280, 720], [1440, 900]]) {
   test('the keypad opens and closes at ' + width + ' by ' + height, async ({ page }) => {
     await page.setViewportSize({ width, height });
@@ -664,6 +819,8 @@ test('Remove takes a pair together and then has nothing left', async ({ page }) 
   await remove.focus();
   await page.keyboard.press('Enter');
   await expect(map.locator('.plane-root:focus')).toHaveCount(1);
+  // The map learns of the tool one frame later.
+  await expect(map.locator('.plane-root:focus')).toHaveAttribute('aria-description', 'Enter removes.');
   await page.keyboard.press('Enter');
   await expect(map.locator('.plane-root')).toHaveCount(0);
   await expect(remove).toBeDisabled();
